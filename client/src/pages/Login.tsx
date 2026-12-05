@@ -15,6 +15,7 @@ import { isAxiosError } from "axios";
 import { useReducedMotion } from "framer-motion";
 import { useAuth } from "../context/AuthContext";
 import api from "../utils/api";
+import useSlowNotice from "../utils/useSlowNotice";
 import Logo from "../components/Logo";
 import ThemeButton from "../components/ThemeButton";
 import RollingNumber from "../components/motion/RollingNumber";
@@ -270,6 +271,14 @@ function RevealButton({ shown, onToggle }: { shown: boolean; onToggle: () => voi
   );
 }
 
+function SlowNotice({ slow }: { slow: boolean }) {
+  return (
+    <p role="status" aria-live="polite" className={`text-center text-[13px] text-qp-muted ${slow ? "mt-2.5" : "sr-only"}`}>
+      {slow ? "The server was asleep and is starting up. This can take up to a minute the first time." : ""}
+    </p>
+  );
+}
+
 function SubmitButton({ busy, loading, children }: { busy: boolean; loading: boolean; children: ReactNode }) {
   return (
     <button
@@ -323,6 +332,7 @@ function SignInForm({ active }: { active: boolean }) {
   useEffect(() => () => timers.current.forEach((t) => window.clearTimeout(t)), []);
 
   const busy = status !== "idle";
+  const slow = useSlowNotice(status === "loading");
   const invalid = (field: FieldName) => !!error?.fields.includes(field);
   const describedBy = (field: FieldName) => (invalid(field) ? "signin-error" : undefined);
 
@@ -424,8 +434,9 @@ function SignInForm({ active }: { active: boolean }) {
       <FormErrorText id="signin-error" error={error} />
 
       <SubmitButton busy={busy} loading={status === "loading"}>
-        {status === "loading" ? "Signing in" : "Sign in"}
+        {status === "loading" ? (slow ? "Waking up the server" : "Signing in") : "Sign in"}
       </SubmitButton>
+      <SlowNotice slow={slow} />
 
       <div className="mt-5 flex items-center gap-3 short:hidden">
         <span className="h-px flex-1 bg-qp-line" />
@@ -470,6 +481,7 @@ function SignUpForm({ active }: { active: boolean }) {
   const invalid = (field: FieldName) => !!error?.fields.includes(field);
   const describedBy = (field: FieldName) => (invalid(field) ? "signup-error" : undefined);
   const passwordOk = form.password.length >= MIN_PASSWORD;
+  const slow = useSlowNotice(loading);
 
   const update = (field: FieldName) => (e: ChangeEvent<HTMLInputElement>) => {
     setForm((f) => ({ ...f, [field]: e.target.value }));
@@ -571,8 +583,9 @@ function SignUpForm({ active }: { active: boolean }) {
       <FormErrorText id="signup-error" error={error} />
 
       <SubmitButton busy={loading} loading={loading}>
-        {loading ? "Creating account" : "Create account"}
+        {loading ? (slow ? "Waking up the server" : "Creating account") : "Create account"}
       </SubmitButton>
+      <SlowNotice slow={slow} />
 
       <SwitchLink to="/login" prompt="Already have an account?">
         Sign in
