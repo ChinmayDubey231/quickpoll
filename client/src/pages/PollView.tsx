@@ -5,6 +5,7 @@ import FingerprintJS from "@fingerprintjs/fingerprintjs";
 import { isAxiosError } from "axios";
 import { AnimatePresence, MotionConfig, motion, type Transition } from "framer-motion";
 import api from "../utils/api";
+import useSlowNotice from "../utils/useSlowNotice";
 import socket from "../utils/socket";
 import Logo from "../components/Logo";
 import ThemeButton from "../components/ThemeButton";
@@ -229,6 +230,7 @@ export default function PollView() {
   const [totalVotes, setTotalVotes] = useState(0);
   const [finalResult, setFinalResult] = useState<IrvResultDTO | null>(null);
   const [loading, setLoading] = useState(true);
+  const slowLoad = useSlowNotice(loading);
   const [loadError, setLoadError] = useState(false);
   const [isClosed, setIsClosed] = useState(false);
 
@@ -406,9 +408,9 @@ export default function PollView() {
           <PageHeader />
           <main className="grid flex-1 place-items-center px-5 py-16">
             {loading ? (
-              <span role="status" className="flex items-center gap-3 text-[15px] text-qp-muted">
+              <span role="status" className="flex max-w-xs items-center gap-3 text-[15px] text-qp-muted">
                 <Spinner />
-                Loading poll
+                {slowLoad ? "Starting the server. This can take up to a minute the first time." : "Loading poll"}
               </span>
             ) : (
               <motion.div variants={fadeUp} initial="hidden" animate="visible" className="flex max-w-sm flex-col items-center gap-2 text-center">
