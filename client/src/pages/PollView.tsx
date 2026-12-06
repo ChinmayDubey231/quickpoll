@@ -33,6 +33,31 @@ const LEGEND: Record<PollType, string> = {
   ranked: "Drag to rank, most preferred first",
 };
 
+// Said under Submit while nothing is picked, and more firmly after a press
+const HINT: Record<PollType, string> = {
+  single: "Choose an option, then submit.",
+  multi: "Choose one or more options, then submit.",
+  ranked: "Put the options in order, then submit.",
+};
+const HINT_NUDGE: Record<PollType, string> = {
+  single: "Pick an option above first.",
+  multi: "Pick at least one option above first.",
+  ranked: "Rank the options above first.",
+};
+
+// "Updated just now" / "Updated 3 min ago", re-rendered every 30 seconds
+function useFreshness(updatedAt: number) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = window.setInterval(() => setNow(Date.now()), 30_000);
+    return () => window.clearInterval(t);
+  }, []);
+  const mins = Math.floor((Math.max(now, updatedAt) - updatedAt) / 60_000);
+  if (mins < 1) return "Updated just now";
+  if (mins < 60) return `Updated ${mins} min ago`;
+  return `Updated ${Math.floor(mins / 60)} h ago`;
+}
+
 const focusRing =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-qp-accent focus-visible:ring-offset-2 focus-visible:ring-offset-qp-bg";
 // Options are visually hidden inputs inside a label, so the label shows the focus
@@ -96,12 +121,12 @@ function MetaItem({ children }: { children: ReactNode }) {
 
 function PageHeader({ children }: { children?: ReactNode }) {
   return (
-    <header className="flex h-[76px] flex-none items-center justify-between gap-4 border-b border-qp-line px-[clamp(16px,2.5vw,32px)] [transition:border-color_.4s]">
+    <header className="flex h-16 flex-none items-center justify-between gap-4 border-b border-qp-line px-[clamp(16px,2.5vw,32px)] [transition:border-color_.4s]">
       <Link to="/" className={`flex items-center gap-2.5 rounded-lg ${focusRing}`}>
         <motion.span whileHover={{ rotate: -6, scale: 1.05 }} transition={{ type: "spring", stiffness: 300, damping: 15 }} className="flex">
           <Logo size={28} />
         </motion.span>
-        <span className="text-xl font-semibold tracking-[-0.02em]">QuickPoll</span>
+        <span className="text-lg font-bold tracking-[-0.02em]">QuickPoll</span>
       </Link>
       <div className="flex items-center gap-2.5">
         {children}
@@ -164,6 +189,47 @@ interface ResultRowProps {
 }
 
 function ResultRow({ text, count, pct, leading, mine, mineLabel, bump, delay }: ResultRowProps) {
+  const fill = { duration: 0.9, ease: easeOut, delay };
+  // The leading option gets a solid orange bar. Its label is drawn twice: once
+  // in the normal ink colour, and once in the on-orange colour clipped to the
+  // bar, so every letter stays readable however far the bar reaches.
+  const label = (onAccent: boolean) => (
+    <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
+      <span className={`text-lg font-medium leading-snug [overflow-wrap:anywhere] ${onAccent ? "text-qp-accent-fg" : ""}`}>{text}</span>
+      {mine && (
+        <span
+          className={`flex h-6 items-center gap-[5px] whitespace-nowrap rounded-full px-[9px] text-xs font-bold ${
+            onAccent ? "bg-qp-accent-fg text-qp-accent" : "bg-qp-accent text-qp-accent-fg"
+          }`}
+        >
+          <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M20 6 9 17l-5-5" />
+          </svg>
+          {mineLabel}
+        </span>
+      )}
+    </span>
+  );
+  const numbers = (onAccent: boolean) => (
+    <span className={`flex items-baseline gap-3 whitespace-nowrap tabular-nums ${onAccent ? "text-qp-accent-fg" : ""}`}>
+      <span className={`text-sm ${onAccent ? "" : "text-qp-muted"}`}>
+        {bump && (
+          <span
+            key={bump.key}
+            aria-hidden="true"
+            className={`mr-2 inline-block font-semibold motion-safe:animate-qp-plus motion-reduce:opacity-0 ${onAccent ? "" : "text-qp-accent-ink"}`}
+          >
+            +{bump.n}
+          </span>
+        )}
+        {count.toLocaleString("en-US")} {plural(count, "vote", "votes")}
+        <span className="sr-only">,</span>
+      </span>
+      <span className="min-w-[52px] text-right text-2xl font-medium tracking-[-0.02em]">{pct}%</span>
+    </span>
+  );
+  const rowInner = "flex min-h-[64px] items-center gap-3.5 px-[18px] py-2.5";
+
   return (
     <li
       className={`relative min-h-[64px] overflow-hidden rounded-xl border bg-qp-panel [transition:background-color_.4s,border-color_.3s] ${
@@ -172,38 +238,27 @@ function ResultRow({ text, count, pct, leading, mine, mineLabel, bump, delay }: 
     >
       <motion.div
         aria-hidden="true"
-        initial={{ width: 0 }}
-        animate={{ width: `${pct}%` }}
-        transition={{ duration: 1.2, ease: easeOut, delay }}
-        className={`absolute inset-y-0 left-0 transition-colors duration-500 ${
-          leading ? "bg-[color-mix(in_srgb,var(--qp-accent)_32%,transparent)]" : "bg-qp-track"
-        }`}
+        initial={{ scaleX: 0 }}
+        animate={{ scaleX: pct / 100 }}
+        transition={fill}
+        className={`absolute inset-0 origin-left transition-colors duration-500 ${leading ? "bg-qp-accent" : "bg-qp-track"}`}
       />
-      <div className="relative flex min-h-[64px] items-center gap-3.5 px-[18px] py-2.5">
-        <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
-          <span className="text-lg font-medium leading-snug [overflow-wrap:anywhere]">{text}</span>
-          {mine && (
-            <span className="flex h-6 items-center gap-[5px] whitespace-nowrap rounded-full bg-qp-accent px-[9px] font-brand-mono text-[11px] font-bold uppercase tracking-[.04em] text-qp-accent-fg">
-              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M20 6 9 17l-5-5" />
-              </svg>
-              {mineLabel}
-            </span>
-          )}
-        </span>
-        <span className="flex items-baseline gap-3 whitespace-nowrap tabular-nums">
-          <span className="font-brand-mono text-[13px] text-qp-muted">
-            {bump && (
-              <span key={bump.key} aria-hidden="true" className="mr-2 inline-block text-qp-accent-ink motion-safe:animate-qp-plus motion-reduce:opacity-0">
-                +{bump.n}
-              </span>
-            )}
-            {count.toLocaleString("en-US")}
-            <span className="sr-only"> {plural(count, "vote", "votes")},</span>
-          </span>
-          <span className="min-w-[52px] text-right text-2xl font-medium tracking-[-0.02em]">{pct}%</span>
-        </span>
+      <div className={`relative ${rowInner}`}>
+        {label(false)}
+        {numbers(false)}
       </div>
+      {leading && (
+        <motion.div
+          aria-hidden="true"
+          initial={{ clipPath: "inset(0 100% 0 0)" }}
+          animate={{ clipPath: `inset(0 ${100 - pct}% 0 0)` }}
+          transition={fill}
+          className={`absolute inset-0 ${rowInner}`}
+        >
+          {label(true)}
+          {numbers(true)}
+        </motion.div>
+      )}
     </li>
   );
 }
@@ -243,6 +298,11 @@ export default function PollView() {
   const [myVote, setMyVote] = useState<number[]>([]);
   // Showing the results before voting; reactions and the discussion stay hidden
   const [peeking, setPeeking] = useState(false);
+  // Set when Submit is pressed with nothing picked; clears once a pick is made
+  const [nudge, setNudge] = useState(false);
+  // When the counts last changed, for the "Updated just now" note
+  const [updatedAt, setUpdatedAt] = useState(() => Date.now());
+  const freshness = useFreshness(updatedAt);
 
   const [checkingVoteStatus, setCheckingVoteStatus] = useState(true);
   const [fingerprint, setFingerprint] = useState<string | null>(null);
@@ -266,6 +326,7 @@ export default function PollView() {
     countsRef.current = next;
     setCounts(next);
     setTotalVotes(total);
+    setUpdatedAt(Date.now());
     if (Object.keys(risen).length > 0) setBumps((b) => ({ ...b, ...risen }));
   }, []);
 
@@ -345,8 +406,10 @@ export default function PollView() {
 
   const handleExpired = useCallback(() => setIsClosed(true), []);
 
-  const toggleMultiOption = (i: number) =>
+  const toggleMultiOption = (i: number) => {
+    setNudge(false);
     setSelectedOptions((prev) => (prev.includes(i) ? prev.filter((x) => x !== i) : [...prev, i]));
+  };
 
   const canSubmit =
     poll?.pollType === "multi"
@@ -357,7 +420,11 @@ export default function PollView() {
 
   const handleVote = async (e: FormEvent) => {
     e.preventDefault();
-    if (!poll || !pollId || submitting || voted || !canSubmit) return;
+    if (!poll || !pollId || submitting || voted) return;
+    if (!canSubmit) {
+      setNudge(true);
+      return;
+    }
 
     let body: { optionIndex?: number; optionIndexes?: number[]; rankings?: number[]; fingerprint: string | null };
     let picks: number[];
@@ -459,24 +526,35 @@ export default function PollView() {
             aria-labelledby="poll-question"
             className="flex w-full min-w-0 max-w-[720px] flex-col lg:flex-1"
           >
-            <motion.div
+            <motion.h1
+              id="poll-question"
               variants={fadeUp}
-              className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-brand-mono text-[13px] uppercase tracking-[.04em] text-qp-muted"
+              className="text-[clamp(32px,4vw,52px)] font-medium leading-[1.06] tracking-[-0.035em] [overflow-wrap:break-word] [text-wrap:balance]"
             >
+              {poll.question}
+            </motion.h1>
+
+            <motion.div variants={fadeUp} className="mt-4 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[15px] text-qp-muted">
               {isClosed ? (
-                <span className="flex items-center gap-2">
-                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <span className="flex items-center gap-2 font-semibold">
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                     <rect x="5" y="11" width="14" height="10" rx="2" />
                     <path d="M8 11V7a4 4 0 0 1 8 0v4" />
                   </svg>
                   Closed
                 </span>
               ) : (
-                <span className="flex items-center gap-2 text-qp-accent-ink">
+                <span className="flex items-center gap-2 font-semibold text-qp-accent-ink">
                   <span className="h-[7px] w-[7px] rounded-full bg-current motion-safe:animate-qp-pulse" />
                   Live
                 </span>
               )}
+              <MetaItem>
+                <span className="flex items-baseline gap-1.5">
+                  <RollingNumber value={totalVotes} className="font-semibold text-qp-ink" />
+                  {plural(totalVotes, "vote", "votes")}
+                </span>
+              </MetaItem>
               <MetaItem>{POLL_TYPE_LABEL[poll.pollType]}</MetaItem>
               {poll.isPublic && <MetaItem>Public</MetaItem>}
               {poll.expiresAt && !isClosed && (
@@ -484,20 +562,8 @@ export default function PollView() {
                   <CountdownTimer expiresAt={poll.expiresAt} onExpired={handleExpired} />
                 </MetaItem>
               )}
+              {!isClosed && <MetaItem>{freshness}</MetaItem>}
             </motion.div>
-
-            <motion.h1
-              id="poll-question"
-              variants={fadeUp}
-              className="mt-[18px] text-[clamp(34px,4vw,52px)] font-medium leading-[1.05] tracking-[-0.035em] [overflow-wrap:anywhere] [text-wrap:balance]"
-            >
-              {poll.question}
-            </motion.h1>
-
-            <motion.p variants={fadeUp} className="mt-5 flex items-baseline gap-2.5">
-              <RollingNumber value={totalVotes} className="text-2xl font-medium tracking-[-0.02em]" />
-              <span className="text-base text-qp-muted">{plural(totalVotes, "vote", "votes")}</span>
-            </motion.p>
 
             <motion.div variants={fadeUp}>
               <AnimatePresence mode="wait" initial={false}>
@@ -540,7 +606,13 @@ export default function PollView() {
                                   name="qp-vote"
                                   value={i}
                                   checked={on}
-                                  onChange={() => (multi ? toggleMultiOption(i) : setSelectedOption(i))}
+                                  onChange={() => {
+                                    if (multi) toggleMultiOption(i);
+                                    else {
+                                      setNudge(false);
+                                      setSelectedOption(i);
+                                    }
+                                  }}
                                   className="sr-only"
                                 />
                                 {multi ? (
@@ -581,10 +653,9 @@ export default function PollView() {
                     <div className="mt-6 flex flex-wrap items-center gap-4">
                       <button
                         type="submit"
-                        disabled={!canSubmit || submitting}
-                        className={`flex h-[52px] min-w-[180px] items-center justify-center gap-2.5 rounded-[10px] bg-qp-accent px-6 text-base font-semibold text-qp-accent-fg [transition:filter_.2s,transform_.12s,opacity_.2s] enabled:hover:brightness-110 enabled:active:scale-[.985] disabled:cursor-not-allowed ${
-                          canSubmit ? "" : "opacity-[.45]"
-                        } ${focusRing}`}
+                        disabled={submitting}
+                        aria-describedby="ballot-hint"
+                        className={`flex h-[52px] min-w-[180px] items-center justify-center gap-2.5 rounded-[10px] bg-qp-accent px-6 text-base font-semibold text-qp-accent-fg [transition:filter_.2s,transform_.12s] enabled:hover:brightness-110 enabled:active:scale-[.97] disabled:cursor-wait ${focusRing}`}
                       >
                         {submitting && <Spinner />}
                         {submitting ? "Submitting" : "Submit vote"}
@@ -597,6 +668,9 @@ export default function PollView() {
                         See results first
                       </button>
                     </div>
+                    <p id="ballot-hint" aria-live="polite" className={`mt-3 min-h-5 text-sm ${nudge ? "font-medium text-qp-accent-ink" : "text-qp-muted"}`}>
+                      {canSubmit ? "" : nudge ? HINT_NUDGE[poll.pollType] : HINT[poll.pollType]}
+                    </p>
                   </motion.form>
                 )}
 
