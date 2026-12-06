@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { isAxiosError } from "axios";
 import { AnimatePresence, motion, type Transition } from "framer-motion";
@@ -27,9 +27,12 @@ const FILTERS: Array<{ key: FilterKey; label: string; match: (s: PollStatus) => 
   { key: "ended", label: "Ended", match: (s) => s !== "live" },
 ];
 
+// "expired" shows as Ended: the poll reached its scheduled end. "closed" means
+// its creator closed it by hand, before any scheduled end.
 const statusOf = (poll: PollDTO): PollStatus => {
-  if (!poll.isOpen) return "closed";
-  if (poll.expiresAt && new Date(poll.expiresAt) < new Date()) return "expired";
+  const ends = poll.expiresAt ? new Date(poll.expiresAt).getTime() : null;
+  if (!poll.isOpen) return ends !== null && new Date(poll.updatedAt).getTime() >= ends - 60_000 ? "expired" : "closed";
+  if (ends !== null && ends < Date.now()) return "expired";
   return "live";
 };
 
@@ -82,17 +85,6 @@ function CheckIcon() {
   );
 }
 
-function ResultsIcon() {
-  const bar = `origin-bottom ${ownBox} ${iconMotion}`;
-  return (
-    <svg {...svgProps}>
-      <path d="M5 20V10" className={`${bar} motion-safe:group-hover/icon:scale-y-[1.3]`} />
-      <path d="M12 20V4" className={`${bar} delay-75 motion-safe:group-hover/icon:scale-y-[.7]`} />
-      <path d="M19 20v-7" className={`${bar} delay-150 motion-safe:group-hover/icon:scale-y-[1.5]`} />
-    </svg>
-  );
-}
-
 function CloseIcon() {
   return (
     <svg {...svgProps} className="transition-transform duration-500 ease-out motion-safe:group-hover/icon:rotate-90">
@@ -127,175 +119,351 @@ function DownloadIcon() {
   );
 }
 
-function PlusIcon() {
+/* ------------------------------- building blocks ------------------------------- */
+
+const DAY_MS = 86_400_000;
+const HOUR_MS = 3_600_000;
+
+const pluralize = (n: number, word: string) => `${n} ${n === 1 ? word : `${word}s`}`;
+
+// "open 79 days", "open 5 hours", "open a few minutes"
+const openFor = (iso: string) => {
+  const ms = Date.now() - new Date(iso).getTime();
+  if (ms >= DAY_MS) return `open ${pluralize(Math.floor(ms / DAY_MS), "day")}`;
+  if (ms >= HOUR_MS) return `open ${pluralize(Math.floor(ms / HOUR_MS), "hour")}`;
+  return "open a few minutes";
+};
+
+const closesIn = (iso: string | null) => {
+  if (!iso) return "no closing time";
+  const ms = new Date(iso).getTime() - Date.now();
+  if (ms <= 0) return "closing now";
+  if (ms >= DAY_MS) return `closes in ${pluralize(Math.round(ms / DAY_MS), "day")}`;
+  if (ms >= HOUR_MS) return `closes in ${pluralize(Math.round(ms / HOUR_MS), "hour")}`;
+  return `closes in ${pluralize(Math.max(1, Math.round(ms / 60_000)), "minute")}`;
+};
+
+const POLL_TYPE_LABEL: Record<PollDTO["pollType"], string> = {
+  single: "single choice",
+  multi: "pick any",
+  ranked: "ranked choice",
+};
+
+// Options with their counts, most votes first (first choices for ranked polls)
+const standingsOf = (poll: PollDTO) => {
+  const counts = new Map((poll.counts ?? []).map((c) => [c.optionIndex, c.count]));
+  return poll.options
+    .map((o, i) => ({ text: o.text, index: i, count: counts.get(i) ?? 0 }))
+    .sort((a, b) => b.count - a.count || a.index - b.index);
+};
+
+const pct = (count: number, total: number) => (total ? Math.round((count / total) * 100) : 0);
+
+// One line saying who is winning or won, e.g. "Leading: Next.js · 47%" or
+// "Winner: Clerk or Auth0 · 34% · ended on schedule"
+const outcomeOf = (poll: PollDTO, status: PollStatus): string => {
+  const total = poll.totalVotes ?? 0;
+  const ending = status === "expired" ? " · ended on schedule" : status === "closed" ? " · closed by you" : "";
+  if (total === 0) return status === "live" ? "No votes yet" : `No votes${ending}`;
+
+  if (poll.pollType === "ranked") {
+    const w = poll.finalResult?.winnerIndex;
+    if (status !== "live" && w != null && poll.options[w]) return `Winner: ${poll.options[w].text} · instant runoff${ending}`;
+    const [first] = standingsOf(poll);
+    return `Most first choices: ${first.text} · ${pct(first.count, total)}%${ending}`;
+  }
+
+  const standings = standingsOf(poll);
+  const top = standings[0].count;
+  const leaders = standings.filter((s) => s.count === top).map((s) => s.text);
+  const who = leaders.length > 1 ? `Tied: ${leaders.slice(0, 2).join(" and ")}` : `${status === "live" ? "Leading" : "Winner"}: ${leaders[0]}`;
+  const share = poll.pollType === "multi" ? `picked by ${pct(top, total)}%` : `${pct(top, total)}%`;
+  return `${who} · ${share}${ending}`;
+};
+
+const STATUS_LABEL: Record<PollStatus, string> = { live: "Live", expired: "Ended", closed: "Closed" };
+
+function StatusChip({ status }: { status: PollStatus }) {
+  const live = status === "live";
   return (
-    <svg {...svgProps} width={17} height={17} strokeWidth={2} className={`${iconMotion} motion-safe:group-hover/btn:rotate-90`}>
-      <path d="M12 5v14M5 12h14" />
+    <span
+      className={`flex h-7 w-[76px] flex-none items-center justify-center gap-1.5 rounded-full text-[13px] font-semibold ${
+        live
+          ? "bg-[color:color-mix(in_srgb,var(--qp-accent)_16%,transparent)] text-qp-accent-ink"
+          : "bg-qp-track text-qp-muted"
+      }`}
+    >
+      {live && <span aria-hidden="true" className="h-1.5 w-1.5 rounded-full bg-qp-accent motion-safe:animate-qp-pulse" />}
+      {STATUS_LABEL[status]}
+    </span>
+  );
+}
+
+function DotsIcon() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <circle cx="5" cy="12" r="1.7" />
+      <circle cx="12" cy="12" r="1.7" />
+      <circle cx="19" cy="12" r="1.7" />
     </svg>
   );
 }
 
-/* ------------------------------- building blocks ------------------------------- */
-
-const actionClass = (danger = false) =>
-  `group/icon grid h-9 w-9 place-items-center rounded-[9px] text-qp-muted transition-colors disabled:pointer-events-none disabled:opacity-40 sm:h-10 sm:w-10 ${
-    danger ? "hover:bg-qp-errbg hover:text-qp-error" : "hover:bg-qp-track hover:text-qp-ink"
-  } ${focusRing}`;
-
-function Stat({ label, value, live = false, className }: { label: string; value: number | null; live?: boolean; className: string }) {
-  return (
-    <div className={`flex min-w-0 flex-col gap-3.5 pb-7 pt-6 ${className}`}>
-      <dt className="flex items-center gap-2 truncate font-brand-mono text-[11px] uppercase tracking-[.06em] text-qp-muted sm:text-xs">
-        {live && <span className="h-[7px] w-[7px] shrink-0 rounded-full bg-qp-accent motion-safe:animate-qp-pulse" />}
-        {label}
-      </dt>
-      <dd className="text-[clamp(32px,4.5vw,56px)] font-medium leading-none tracking-[-0.04em]">
-        {value === null ? (
-          <span className="block h-[1em] w-16 animate-pulse rounded-md bg-qp-track" />
-        ) : (
-          <RollingNumber value={value} />
-        )}
-      </dd>
-    </div>
-  );
+interface MenuAction {
+  label: string;
+  icon: ReactNode;
+  onSelect: () => void;
+  danger?: boolean;
+  disabled?: boolean;
 }
 
-const BADGE_STYLES: Record<PollStatus, string> = {
-  live: "border-[color:color-mix(in_srgb,var(--qp-accent)_45%,transparent)] bg-[color:color-mix(in_srgb,var(--qp-accent)_12%,transparent)] text-qp-accent-ink",
-  expired: "border-[color:color-mix(in_srgb,var(--qp-error)_40%,transparent)] text-qp-error",
-  closed: "border-qp-fieldline text-qp-muted",
-};
+// "More" button on a poll row: Copy link, Close poll, Delete. Arrow keys move
+// between items; Escape or a click outside closes it and returns focus.
+function RowMenu({ label, actions }: { label: string; actions: MenuAction[] }) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const buttonRef = useRef<HTMLButtonElement>(null);
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-function StatusBadge({ status }: { status: PollStatus }) {
+  useEffect(() => {
+    if (!open) return;
+    itemRefs.current[0]?.focus();
+    const onPointer = (e: PointerEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) setOpen(false);
+    };
+    document.addEventListener("pointerdown", onPointer);
+    return () => document.removeEventListener("pointerdown", onPointer);
+  }, [open]);
+
+  const onMenuKey = (e: KeyboardEvent) => {
+    const items = itemRefs.current.filter((el): el is HTMLButtonElement => !!el && !el.disabled);
+    const i = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      const next = e.key === "ArrowDown" ? (i + 1) % items.length : (i - 1 + items.length) % items.length;
+      items[next]?.focus();
+    } else if (e.key === "Escape" || e.key === "Tab") {
+      if (e.key === "Escape") e.preventDefault();
+      setOpen(false);
+      buttonRef.current?.focus();
+    }
+  };
+
   return (
-    <span className="flex h-[26px] w-24 flex-none">
-      <AnimatePresence mode="wait" initial={false}>
-        <motion.span
-          key={status}
-          initial={{ opacity: 0, scale: 0.85 }}
-          animate={{ opacity: 1, scale: 1 }}
-          exit={{ opacity: 0, scale: 0.85 }}
-          transition={{ duration: 0.18 }}
-          className={`flex h-full w-full items-center justify-center gap-[7px] rounded-full border font-brand-mono text-[11px] font-bold uppercase tracking-[.06em] ${BADGE_STYLES[status]}`}
-        >
-          {status === "live" && <span className="h-1.5 w-1.5 rounded-full bg-current motion-safe:animate-qp-pulse" />}
-          {status}
-        </motion.span>
+    <div ref={wrapRef} className="relative">
+      <button
+        ref={buttonRef}
+        type="button"
+        onClick={() => setOpen((o) => !o)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        aria-label={label}
+        className={`grid h-10 w-10 place-items-center rounded-[10px] text-qp-muted transition-colors hover:bg-qp-track hover:text-qp-ink ${
+          open ? "bg-qp-track text-qp-ink" : ""
+        } ${focusRing}`}
+      >
+        <DotsIcon />
+      </button>
+      <AnimatePresence>
+        {open && (
+          <motion.div
+            role="menu"
+            aria-label={label}
+            onKeyDown={onMenuKey}
+            initial={{ opacity: 0, scale: 0.96, y: -4 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.96, y: -4, transition: { duration: 0.12 } }}
+            transition={{ duration: 0.16, ease: [0.23, 1, 0.32, 1] }}
+            className="absolute right-0 top-[calc(100%+6px)] z-30 w-52 origin-top-right rounded-[12px] border border-qp-line bg-qp-bg p-1.5 shadow-[0_16px_40px_-16px_rgba(0,0,0,.45)]"
+          >
+            {actions.map((a, i) => (
+              <button
+                key={a.label}
+                ref={(el) => {
+                  itemRefs.current[i] = el;
+                }}
+                type="button"
+                role="menuitem"
+                disabled={a.disabled}
+                onClick={() => {
+                  setOpen(false);
+                  a.onSelect();
+                }}
+                className={`group/icon flex h-10 w-full items-center gap-2.5 rounded-[8px] px-2.5 text-[15px] font-medium transition-colors focus-visible:outline-none disabled:opacity-40 ${
+                  a.danger
+                    ? "text-qp-error hover:bg-qp-errbg focus-visible:bg-qp-errbg"
+                    : "text-qp-ink hover:bg-qp-track focus-visible:bg-qp-track"
+                }`}
+              >
+                {a.icon}
+                {a.label}
+              </button>
+            ))}
+          </motion.div>
+        )}
       </AnimatePresence>
-    </span>
+    </div>
   );
 }
 
 interface PollRowProps {
   poll: PollDTO;
   status: PollStatus;
-  share: number;
   index: number;
-  copied: boolean;
   closing: boolean;
   onCopy: () => void;
   onClose: () => void;
   onDelete: () => void;
 }
 
-function PollRow({ poll, status, share, index, copied, closing, onCopy, onClose, onDelete }: PollRowProps) {
+function PollRow({ poll, status, index, closing, onCopy, onClose, onDelete }: PollRowProps) {
   const votes = poll.totalVotes ?? 0;
   const live = status === "live";
+  const actions: MenuAction[] = [
+    { label: "Copy link", icon: <LinkIcon />, onSelect: onCopy },
+    ...(live ? [{ label: "Close poll", icon: <CloseIcon />, onSelect: onClose, disabled: closing }] : []),
+    { label: "Delete", icon: <TrashIcon />, onSelect: onDelete, danger: true },
+  ];
 
   return (
     <motion.div
       layout="position"
-      initial={{ opacity: 0, y: 10 }}
-      animate={{ opacity: 1, y: 0, transition: { ...springy, delay: Math.min(index, 6) * 0.05 } }}
+      initial={{ opacity: 0, y: 8 }}
+      animate={{ opacity: 1, y: 0, transition: { ...springy, delay: Math.min(index, 6) * 0.04 } }}
       // Collapses in place so the rows below slide up rather than jump
       exit={{ opacity: 0, x: -16, height: 0, paddingTop: 0, paddingBottom: 0, transition: rowExit }}
       // The hover fill bleeds 12px past the list; the divider (::after) stays flush with it
-      className="relative -mx-3 flex flex-wrap items-center gap-x-4 gap-y-3.5 overflow-hidden rounded-[10px] px-3 py-[22px] transition-colors after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-qp-line hover:bg-qp-panel sm:gap-x-6"
+      className="relative -mx-3 flex flex-wrap items-center gap-x-6 gap-y-3 rounded-[10px] px-3 py-5 transition-colors after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-qp-line hover:bg-qp-panel"
     >
-      <StatusBadge status={status} />
+      <StatusChip status={status} />
 
-      <div className="flex min-w-0 flex-[1_1_200px] flex-col gap-1.5 sm:flex-[1_1_280px]">
+      <div className="flex min-w-0 flex-[1_1_300px] flex-col gap-1.5">
         <Link
           to={`/poll/${poll._id}`}
-          className={`rounded text-[17px] font-medium sm:truncate tracking-[-0.01em] text-qp-ink hover:underline ${focusRing}`}
+          className={`rounded text-[17px] font-semibold tracking-[-0.01em] text-qp-ink hover:underline sm:truncate ${focusRing}`}
         >
           {poll.question}
         </Link>
-        <span className="flex flex-wrap items-center gap-2 font-brand-mono text-xs text-qp-muted">
-          <span>{formatDate(poll.createdAt)}</span>
-          <span aria-hidden="true">·</span>
-          <span>{poll.options.length} options</span>
-          {poll.isPublic && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span>Public</span>
-            </>
-          )}
-        </span>
+        <span className="text-sm text-qp-muted">{outcomeOf(poll, status)}</span>
       </div>
 
-      <div className="flex max-w-[220px] flex-[1_0_140px] flex-col gap-2 sm:flex-[1_0_160px]">
-        <span className="flex items-baseline justify-between text-[15px] tabular-nums">
-          <span className="flex items-baseline gap-1.5">
-            <RollingNumber value={votes} className="font-semibold" />
-            <span className="text-sm text-qp-muted">{votes === 1 ? "vote" : "votes"}</span>
-          </span>
-          <span className="font-brand-mono text-xs text-qp-muted" title="Share of all your votes">
-            {share}%
-          </span>
-        </span>
-        <span className="h-[3px] overflow-hidden rounded-sm bg-qp-track">
-          <motion.span
-            initial={{ width: 0 }}
-            animate={{ width: `${share}%` }}
-            transition={{ duration: 1, ease: easeOut, delay: 0.2 + Math.min(index, 6) * 0.05 }}
-            className={`block h-full rounded-sm ${live ? "bg-qp-accent" : "bg-qp-muted"}`}
-          />
-        </span>
-      </div>
+      <span className="flex items-baseline gap-1.5 whitespace-nowrap text-sm text-qp-muted tabular-nums">
+        <RollingNumber value={votes} className="text-[15px] font-semibold text-qp-ink" />
+        {votes === 1 ? "vote" : "votes"}
+      </span>
 
-      {/* Sized for four buttons so the columns line up whether or not "Close poll" is shown */}
-      <div className="ml-auto flex w-[156px] flex-none justify-end gap-1 sm:w-[172px]">
-        <button
-          type="button"
-          onClick={onCopy}
-          aria-label={copied ? "Link copied" : "Copy share link"}
-          title={copied ? "Copied" : "Copy share link"}
-          className={`${actionClass()} ${copied ? "text-qp-accent-ink" : ""}`}
+      <div className="ml-auto flex items-center gap-1.5">
+        <Link
+          to={`/polls/${poll._id}/analytics`}
+          className={`flex h-10 items-center rounded-[10px] border border-qp-fieldline px-3.5 text-sm font-semibold text-qp-ink transition-colors hover:border-qp-ink hover:bg-qp-track ${focusRing}`}
         >
-          <AnimatePresence mode="wait" initial={false}>
-            <motion.span
-              key={copied ? "copied" : "copy"}
-              initial={{ opacity: 0, scale: 0.5, rotate: -30 }}
-              animate={{ opacity: 1, scale: 1, rotate: 0 }}
-              exit={{ opacity: 0, scale: 0.5, rotate: 30 }}
-              transition={{ duration: 0.16 }}
-              className="grid place-items-center"
-            >
-              {copied ? <CheckIcon /> : <LinkIcon />}
-            </motion.span>
-          </AnimatePresence>
-        </button>
-        <Link to={`/polls/${poll._id}/analytics`} aria-label="View results" title="View results" className={actionClass()}>
-          <ResultsIcon />
+          Results
         </Link>
-        {live && (
+        <RowMenu label={`More actions for “${poll.question}”`} actions={actions} />
+      </div>
+    </motion.div>
+  );
+}
+
+interface LiveCardProps {
+  poll: PollDTO;
+  moreLive: number;
+  copied: boolean;
+  closing: boolean;
+  onCopy: () => void;
+  onClose: () => void;
+}
+
+// The newest live poll, with its standings and what you need while it runs
+function LiveCard({ poll, moreLive, copied, closing, onCopy, onClose }: LiveCardProps) {
+  const total = poll.totalVotes ?? 0;
+  const standings = standingsOf(poll);
+  const shown = standings.slice(0, 4);
+  const hidden = standings.length - shown.length;
+  const ranked = poll.pollType === "ranked";
+
+  return (
+    <motion.section
+      variants={fadeUp}
+      aria-labelledby="live-poll-title"
+      className="mt-9 flex flex-wrap gap-8 rounded-2xl border border-[color:color-mix(in_srgb,var(--qp-accent)_30%,transparent)] bg-[color:color-mix(in_srgb,var(--qp-accent)_6%,var(--qp-bg))] p-6 sm:p-7"
+    >
+      <div className="flex min-w-0 flex-[1_1_320px] flex-col gap-3.5">
+        <p className="flex items-center gap-2 text-sm font-semibold text-qp-accent-ink">
+          <span aria-hidden="true" className="h-2 w-2 rounded-full bg-qp-accent motion-safe:animate-qp-pulse" />
+          Live now · {openFor(poll.createdAt)} · {closesIn(poll.expiresAt)}
+        </p>
+        <h2 id="live-poll-title" className="text-[26px] font-semibold leading-tight tracking-[-0.02em] [text-wrap:balance]">
+          <Link to={`/poll/${poll._id}`} className={`rounded hover:underline ${focusRing}`}>
+            {poll.question}
+          </Link>
+        </h2>
+        <p className="text-[15px] text-qp-muted">
+          <span className="font-semibold text-qp-ink tabular-nums">{total}</span> {total === 1 ? "vote" : "votes"} ·{" "}
+          {POLL_TYPE_LABEL[poll.pollType]} · {poll.isPublic ? "listed on Discover" : "link only"}
+        </p>
+        <div className="mt-auto flex flex-wrap gap-2.5 pt-2">
+          <Link
+            to={`/polls/${poll._id}/analytics`}
+            className={`flex h-11 items-center rounded-[10px] bg-qp-ink px-[18px] text-[15px] font-semibold text-qp-bg [transition:opacity_.2s,transform_.12s] hover:opacity-90 active:scale-[.97] ${focusRing}`}
+          >
+            See results
+          </Link>
+          <button
+            type="button"
+            onClick={onCopy}
+            className={`group/icon flex h-11 items-center gap-2 rounded-[10px] border border-qp-fieldline px-4 text-[15px] font-semibold [transition:background-color_.2s,border-color_.2s,transform_.12s] hover:border-qp-ink hover:bg-qp-track active:scale-[.97] ${
+              copied ? "text-qp-accent-ink" : ""
+            } ${focusRing}`}
+          >
+            {copied ? <CheckIcon /> : <LinkIcon />}
+            {copied ? "Copied" : "Copy link"}
+          </button>
           <button
             type="button"
             onClick={onClose}
             disabled={closing}
-            aria-label="Close poll"
-            title="Close poll"
-            className={actionClass()}
+            className={`flex h-11 items-center rounded-[10px] border border-qp-fieldline px-4 text-[15px] font-semibold [transition:background-color_.2s,border-color_.2s,transform_.12s] enabled:hover:border-qp-ink enabled:hover:bg-qp-track enabled:active:scale-[.97] disabled:opacity-50 ${focusRing}`}
           >
-            <CloseIcon />
+            {closing ? "Closing…" : "Close poll"}
           </button>
+        </div>
+        {moreLive > 0 && (
+          <p className="text-sm text-qp-muted">
+            {pluralize(moreLive, "more live poll")} in the list below.
+          </p>
         )}
-        <button type="button" onClick={onDelete} aria-label="Delete poll" title="Delete poll" className={actionClass(true)}>
-          <TrashIcon />
-        </button>
       </div>
-    </motion.div>
+
+      <div className="flex min-w-0 flex-[1_1_320px] flex-col justify-center gap-3">
+        {ranked && <p className="text-sm text-qp-muted">First choices so far; the winner is decided by instant runoff.</p>}
+        <ol aria-label="Current standings" className="flex flex-col gap-3">
+          {shown.map((o, i) => {
+            const share = pct(o.count, total);
+            const leading = i === 0 && o.count > 0;
+            return (
+              <li key={o.index} className="flex flex-col gap-1.5">
+                <div className="flex items-baseline justify-between gap-3 text-[15px]">
+                  <span className="min-w-0 truncate font-semibold">{o.text}</span>
+                  <span className="whitespace-nowrap font-brand-mono text-sm tabular-nums text-qp-muted">
+                    {o.count} · {share}%
+                  </span>
+                </div>
+                <div className="h-2 overflow-hidden rounded-full bg-qp-track">
+                  <motion.div
+                    initial={{ scaleX: 0 }}
+                    animate={{ scaleX: share / 100 }}
+                    transition={{ duration: 0.6, ease: easeOut, delay: 0.15 + i * 0.05 }}
+                    className={`h-full origin-left rounded-full ${leading ? "bg-qp-accent" : "bg-qp-bar"}`}
+                  />
+                </div>
+              </li>
+            );
+          })}
+        </ol>
+        {hidden > 0 && <p className="text-sm text-qp-muted">+ {pluralize(hidden, "more option")}</p>}
+      </div>
+    </motion.section>
   );
 }
 
@@ -430,7 +598,7 @@ export default function Dashboard() {
     }
   };
 
-  const copyLink = async (poll: PollDTO) => {
+  const copyLink = async (poll: PollDTO, fromCard = false) => {
     try {
       await navigator.clipboard.writeText(`${window.location.origin}/poll/${poll._id}`);
     } catch {
@@ -440,6 +608,7 @@ export default function Dashboard() {
     setCopiedId(poll._id);
     window.clearTimeout(copyTimer.current);
     copyTimer.current = window.setTimeout(() => setCopiedId(null), COPIED_MS);
+    if (!fromCard) showToast("Link copied");
   };
 
   const exportCsv = async () => {
@@ -467,6 +636,12 @@ export default function Dashboard() {
   const totalVotes = polls.reduce((sum, p) => sum + (p.totalVotes ?? 0), 0);
   const activeFilter = FILTERS.find((f) => f.key === filter) ?? FILTERS[0];
   const visibleRows = rows.filter((r) => activeFilter.match(r.status));
+  const liveRows = rows.filter((r) => r.status === "live");
+  // Newest live poll gets the card; rows come newest first from the API
+  const featured = loaded ? liveRows[0]?.poll : undefined;
+  const summary = loaded
+    ? [pluralize(polls.length, "poll"), `${pluralize(totalVotes, "vote")} in total`, liveRows.length ? `${liveRows.length} live right now` : "none live"].join(" · ")
+    : "";
 
   let list: ReactNode;
   if (loadState === "loading") {
@@ -493,8 +668,6 @@ export default function Dashboard() {
             poll={poll}
             status={status}
             index={i}
-            share={totalVotes ? Math.round(((poll.totalVotes ?? 0) / totalVotes) * 100) : 0}
-            copied={copiedId === poll._id}
             closing={closingId === poll._id}
             onCopy={() => copyLink(poll)}
             onClose={() => closePoll(poll)}
@@ -529,43 +702,34 @@ export default function Dashboard() {
       className="pt-3 font-brand text-qp-ink md:pt-6 lg:pt-8"
     >
       <motion.div variants={fadeUp} className="flex flex-wrap items-end justify-between gap-6">
-        <div className="flex flex-col gap-2">
-          <h1 className="text-[36px] font-medium leading-none tracking-[-0.035em] sm:text-[44px]">Dashboard</h1>
-          <p className="text-base text-qp-muted">Manage and monitor your polls</p>
+        <div className="flex flex-col gap-2.5">
+          <h1 className="text-[36px] font-semibold leading-none tracking-[-0.035em] sm:text-[44px]">Dashboard</h1>
+          <p className="min-h-6 text-base text-qp-muted">{summary}</p>
         </div>
-        <div className="flex flex-wrap gap-3">
-          <button
-            type="button"
-            onClick={exportCsv}
-            disabled={exporting || !loaded || polls.length === 0}
-            className={`group/btn flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-[10px] border border-qp-fieldline px-[18px] text-[15px] font-semibold [transition:background-color_.2s,border-color_.2s,transform_.12s] enabled:hover:border-qp-ink enabled:hover:bg-qp-track enabled:active:scale-[.985] disabled:cursor-default disabled:opacity-40 ${focusRing}`}
-          >
-            <DownloadIcon />
-            {exporting ? "Exporting…" : "Export CSV"}
-          </button>
-          <Link
-            to="/create"
-            className={`group/btn flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-[10px] bg-qp-accent px-[18px] text-[15px] font-semibold text-qp-accent-fg [transition:filter_.2s,transform_.12s] hover:brightness-110 active:scale-[.985] ${focusRing}`}
-          >
-            <PlusIcon />
-            New Poll
-          </Link>
-        </div>
+        <button
+          type="button"
+          onClick={exportCsv}
+          disabled={exporting || !loaded || polls.length === 0}
+          className={`group/btn flex h-11 shrink-0 items-center gap-2 whitespace-nowrap rounded-[10px] border border-qp-fieldline px-[18px] text-[15px] font-semibold [transition:background-color_.2s,border-color_.2s,transform_.12s] enabled:hover:border-qp-ink enabled:hover:bg-qp-track enabled:active:scale-[.97] disabled:cursor-default disabled:opacity-40 ${focusRing}`}
+        >
+          <DownloadIcon />
+          {exporting ? "Exporting…" : "Export CSV"}
+        </button>
       </motion.div>
 
-      <motion.dl variants={fadeUp} className="mt-10 grid grid-cols-3 border-y border-qp-line">
-        <Stat label="Total polls" value={loaded ? polls.length : null} className="pr-3 sm:pr-6" />
-        <Stat
-          label="Live now"
-          live
-          value={loaded ? rows.filter((r) => r.status === "live").length : null}
-          className="border-l border-qp-line px-3 sm:px-6"
+      {featured && (
+        <LiveCard
+          poll={featured}
+          moreLive={liveRows.length - 1}
+          copied={copiedId === featured._id}
+          closing={closingId === featured._id}
+          onCopy={() => copyLink(featured, true)}
+          onClose={() => closePoll(featured)}
         />
-        <Stat label="Total votes" value={loaded ? totalVotes : null} className="border-l border-qp-line pl-3 sm:pl-6" />
-      </motion.dl>
+      )}
 
       <motion.div variants={fadeUp} className="mt-12 flex flex-wrap items-center justify-between gap-4">
-        <h2 className="text-2xl font-semibold tracking-[-0.02em]">My polls</h2>
+        <h2 className="text-2xl font-semibold tracking-[-0.02em]">Your polls</h2>
         <div role="group" aria-label="Filter polls" className="flex gap-1 rounded-[10px] bg-qp-panel p-1">
           {FILTERS.map((f) => {
             const selected = filter === f.key;
