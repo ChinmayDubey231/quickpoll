@@ -23,8 +23,23 @@ const SORTS: Array<{ key: Sort; label: string }> = [
 
 const POLL_TYPE_LABEL: Record<PollDTO["pollType"], string> = {
   single: "Single choice",
-  multi: "Multi-select",
+  multi: "Pick any",
   ranked: "Ranked choice",
+};
+
+// Who is ahead, so the feed is worth scanning: the leading option's text and
+// share. Ranked polls report first choices, since the runoff decides the winner.
+const leaderOf = (poll: PollDTO): { text: string; share: number } | null => {
+  const total = poll.totalVotes ?? 0;
+  if (!total || !poll.counts?.length) return null;
+  const best = poll.counts.reduce((a, b) => (b.count > a.count ? b : a));
+  const option = poll.options[best.optionIndex];
+  if (!option || best.count === 0) return null;
+  const tied = poll.counts.filter((c) => c.count === best.count).length > 1;
+  const share = Math.round((best.count / total) * 100);
+  const lead =
+    poll.pollType === "ranked" ? "Most first choices" : poll.pollType === "multi" ? "Most picked" : tied ? "Tied for the lead" : "Leading";
+  return { text: `${lead}: ${option.text} · ${share}%`, share };
 };
 
 const focusRing =
@@ -51,16 +66,14 @@ function Spinner() {
 
 interface PollRowProps {
   poll: PollDTO;
-  rank: number;
-  share: number;
-  top: boolean;
   delay: number;
 }
 
 // The whole row is one link; "Vote" is a visual affordance inside it, not a
 // second control. Polls open in a new tab so the list stays where it was.
-function PollRow({ poll, rank, share, top, delay }: PollRowProps) {
+function PollRow({ poll, delay }: PollRowProps) {
   const votes = poll.totalVotes ?? 0;
+  const leader = leaderOf(poll);
 
   return (
     <motion.li
@@ -75,41 +88,40 @@ function PollRow({ poll, rank, share, top, delay }: PollRowProps) {
         to={`/poll/${poll._id}`}
         target="_blank"
         rel="noopener noreferrer"
-        className="group relative grid grid-cols-[28px_minmax(0,1fr)] items-start gap-x-3 gap-y-4 rounded-[10px] px-3 py-5 text-qp-ink transition-colors after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-qp-line hover:bg-qp-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-qp-accent md:flex md:items-center md:gap-6 md:py-6"
+        className="group relative flex flex-col gap-4 rounded-[10px] px-3 py-5 text-qp-ink transition-colors after:absolute after:inset-x-3 after:bottom-0 after:h-px after:bg-qp-line hover:bg-qp-panel focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-qp-accent md:flex-row md:items-center md:gap-6 md:py-6"
       >
-        <span className="pt-1 font-brand-mono text-[13px] tabular-nums text-qp-muted md:w-7 md:flex-none md:pt-0">
-          {String(rank).padStart(2, "0")}
-        </span>
-
-        <div className="flex min-w-0 flex-col gap-2 md:flex-[1_1_320px]">
-          <span className="line-clamp-3 text-[17px] font-medium leading-[1.3] tracking-[-0.015em] [text-wrap:pretty] sm:text-[19px]">
+        <div className="flex min-w-0 flex-col gap-2.5 md:flex-[1_1_320px]">
+          <span className="line-clamp-3 text-[17px] font-semibold leading-[1.3] tracking-[-0.015em] [text-wrap:pretty] sm:text-[19px]">
             {poll.question}
           </span>
-          <span className="flex flex-wrap items-center gap-2 font-brand-mono text-xs text-qp-muted">
-            <span className="flex items-center gap-1.5 text-qp-accent-ink">
+          <span className="flex flex-wrap items-center gap-2 text-sm text-qp-muted">
+            <span className="flex items-center gap-1.5 font-semibold text-qp-accent-ink">
               <span className="h-1.5 w-1.5 rounded-full bg-current motion-safe:animate-qp-pulse" />
-              LIVE
+              Live
             </span>
-            <span aria-hidden="true">·</span>
-            <span>{POLL_TYPE_LABEL[poll.pollType]}</span>
-            <span aria-hidden="true">·</span>
+            <span className="flex h-6 items-center rounded-full bg-qp-track px-2.5 text-[13px] font-semibold text-qp-ink">
+              {POLL_TYPE_LABEL[poll.pollType]}
+            </span>
             <span>{poll.options.length} options</span>
           </span>
         </div>
 
         {/* A second grid row on phones; its children join the flex row from md up */}
-        <div className="col-start-2 flex items-center gap-4 md:contents">
-          <div className="flex min-w-0 flex-1 flex-col gap-2 sm:max-w-[240px] md:max-w-[200px] md:flex-[1_0_150px]">
-            <span className="flex items-baseline gap-1.5 text-[15px]">
-              <RollingNumber value={votes} className="font-semibold" />
-              <span className="text-sm text-qp-muted">{plural(votes, "vote", "votes")}</span>
+        <div className="flex items-center gap-4 md:contents">
+          <div className="flex min-w-0 flex-1 flex-col gap-2 md:max-w-[280px] md:flex-[1_0_220px]">
+            <span className="flex items-baseline justify-between gap-3 text-sm">
+              <span className="min-w-0 truncate text-qp-ink">{leader ? leader.text : "No votes yet"}</span>
+              <span className="flex flex-none items-baseline gap-1.5 text-qp-muted">
+                <RollingNumber value={votes} className="text-[15px] font-semibold text-qp-ink" />
+                {plural(votes, "vote", "votes")}
+              </span>
             </span>
-            <span className="h-[3px] overflow-hidden rounded-sm bg-qp-track">
+            <span className="h-1.5 overflow-hidden rounded-full bg-qp-track">
               <motion.span
-                initial={{ width: 0 }}
-                animate={{ width: `${share}%` }}
-                transition={{ duration: 1, ease: easeOut, delay: delay + 0.2 }}
-                className={`block h-full rounded-sm transition-colors duration-500 ${top ? "bg-qp-accent" : "bg-qp-muted"}`}
+                initial={{ scaleX: 0 }}
+                animate={{ scaleX: (leader?.share ?? 0) / 100 }}
+                transition={{ duration: 0.8, ease: easeOut, delay: delay + 0.15 }}
+                className="block h-full origin-left rounded-full bg-qp-accent"
               />
             </span>
           </div>
@@ -279,8 +291,6 @@ export default function PollDiscovery() {
       .finally(() => setLoadingMore(false));
   };
 
-  const maxVotes = polls.reduce((max, p) => Math.max(max, p.totalVotes ?? 0), 0);
-  const topId = maxVotes > 0 ? polls.find((p) => (p.totalVotes ?? 0) === maxVotes)?._id : undefined;
 
   let list: ReactNode;
   if (status === "loading") {
@@ -331,9 +341,6 @@ export default function PollDiscovery() {
             <PollRow
               key={poll._id}
               poll={poll}
-              rank={i + 1}
-              share={maxVotes ? Math.round(((poll.totalVotes ?? 0) / maxVotes) * 100) : 0}
-              top={poll._id === topId}
               // Each batch of rows staggers in, including ones added by "Show more"
               delay={Math.min(i % PAGE_SIZE, 8) * 0.04}
             />
@@ -445,7 +452,7 @@ export default function PollDiscovery() {
               {loadingMore && <Spinner />}
               {loadingMore ? "Loading" : "Show more"}
             </button>
-            <span className="font-brand-mono text-xs text-qp-muted">
+            <span className="text-sm text-qp-muted tabular-nums">
               Showing {polls.length} of {totalCount}
             </span>
           </motion.div>
