@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { useParams } from "react-router-dom";
+import { Link, useParams } from "react-router-dom";
 import { isAxiosError } from "axios";
 import { AnimatePresence, motion } from "framer-motion";
 import api from "../utils/api";
@@ -54,13 +54,26 @@ function MetaItem({ children }: { children: ReactNode }) {
 
 function Stat({ label, value, note, className }: { label: string; value: ReactNode; note: string; className: string }) {
   return (
-    <div className={`flex min-w-0 flex-col gap-3 py-5 sm:py-6 ${className}`}>
-      <dt className="font-brand-mono text-[11px] uppercase tracking-[.06em] text-qp-muted sm:text-xs">{label}</dt>
-      <dd className="flex min-w-0 flex-col gap-2">
-        <span className="text-[clamp(28px,3.2vw,40px)] font-medium leading-none tracking-[-0.03em]">{value}</span>
-        <span className="line-clamp-2 text-sm text-qp-muted [overflow-wrap:anywhere]">{note}</span>
+    <div className={`flex min-w-0 flex-col gap-1.5 py-5 ${className}`}>
+      <dt className="text-sm text-qp-muted">{label}</dt>
+      <dd className="flex min-w-0 flex-col gap-1.5">
+        <span className="text-[26px] font-semibold leading-none tracking-[-0.02em] tabular-nums">{value}</span>
+        <span className="text-[13px] leading-snug text-qp-muted [overflow-wrap:anywhere]">{note}</span>
       </dd>
     </div>
+  );
+}
+
+// The answer first: who is ahead (or won) and by how much
+function LeadBand({ headline, detail }: { headline: ReactNode; detail: string }) {
+  return (
+    <section
+      aria-label="Summary"
+      className="mt-8 flex flex-col gap-2 rounded-2xl border border-[color:color-mix(in_srgb,var(--qp-accent)_30%,transparent)] bg-[color:color-mix(in_srgb,var(--qp-accent)_6%,var(--qp-bg))] px-6 py-5 sm:px-7"
+    >
+      <p className="text-[clamp(21px,2.4vw,28px)] font-semibold leading-tight tracking-[-0.02em] [text-wrap:balance]">{headline}</p>
+      <p className="text-[15px] text-qp-muted">{detail}</p>
+    </section>
   );
 }
 
@@ -97,10 +110,10 @@ function ResultRow({ text, index, count, pct, badge, dimmed, focused, onFocusCha
     >
       <motion.div
         aria-hidden="true"
-        initial={{ width: 0 }}
-        animate={{ width: `${pct}%` }}
-        transition={{ duration: 1.2, ease: easeOut, delay: Math.min(index, 6) * 0.05 }}
-        className="absolute inset-y-0 left-0"
+        initial={{ scaleX: 0 }}
+        animate={{ scaleX: pct / 100 }}
+        transition={{ duration: 0.9, ease: easeOut, delay: Math.min(index, 6) * 0.05 }}
+        className="absolute inset-0 origin-left"
         style={{ backgroundColor: `color-mix(in srgb, ${seriesColor(index)} 22%, transparent)` }}
       />
       <div className="relative flex min-h-[64px] items-center gap-3.5 px-[18px] py-2.5">
@@ -109,15 +122,15 @@ function ResultRow({ text, index, count, pct, badge, dimmed, focused, onFocusCha
         <span className="flex min-w-0 flex-1 flex-wrap items-center gap-2.5">
           <span className="text-lg font-medium leading-snug [overflow-wrap:anywhere]">{text}</span>
           {badge && (
-            <span className="flex h-6 items-center whitespace-nowrap rounded-full bg-qp-accent px-[9px] font-brand-mono text-[11px] font-bold uppercase tracking-[.04em] text-qp-accent-fg">
+            <span className="flex h-6 items-center whitespace-nowrap rounded-full bg-qp-accent px-[9px] text-xs font-bold text-qp-accent-fg">
               {badge}
             </span>
           )}
         </span>
         <span className="flex items-baseline gap-3 whitespace-nowrap tabular-nums">
-          <span className="font-brand-mono text-[13px] text-qp-muted">
-            {count.toLocaleString("en-US")}
-            <span className="sr-only"> {plural(count, "vote", "votes")},</span>
+          <span className="text-sm text-qp-muted">
+            {count.toLocaleString("en-US")} {plural(count, "vote", "votes")}
+            <span className="sr-only">,</span>
           </span>
           <span className="min-w-[52px] text-right text-2xl font-medium tracking-[-0.02em]">{pct}%</span>
         </span>
@@ -242,6 +255,46 @@ function StatusCard({ poll, isOpen, closedAt, closing, onClose, onExpired }: Sta
         </button>
       )}
     </div>
+  );
+}
+
+// Copy-link button beside the title; says "Copied" for a moment after a copy
+function CopyLinkButton({ url, onError }: { url: string; onError: () => void }) {
+  const [copied, setCopied] = useState(false);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(url);
+    } catch {
+      onError();
+      return;
+    }
+    setCopied(true);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setCopied(false), COPIED_MS);
+  };
+  return (
+    <button
+      type="button"
+      onClick={copy}
+      className={`flex h-11 items-center gap-2 rounded-[10px] bg-qp-accent px-4 text-[15px] font-semibold text-qp-accent-fg [transition:filter_.2s,transform_.12s] hover:brightness-110 active:scale-[.97] ${focusRing}`}
+    >
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {copied ? (
+          <path d="M20 6 9 17l-5-5" />
+        ) : (
+          <>
+            <path d="M10 14a4 4 0 0 0 5.66 0l3-3a4 4 0 0 0-5.66-5.66l-1 1" />
+            <path d="M14 10a4 4 0 0 0-5.66 0l-3 3a4 4 0 0 0 5.66 5.66l1-1" />
+          </>
+        )}
+      </svg>
+      {copied ? "Copied" : "Copy link"}
+      <span className="sr-only" role="status">
+        {copied ? "Link copied" : ""}
+      </span>
+    </button>
   );
 }
 
@@ -552,22 +605,33 @@ export default function PollAnalytics() {
   );
   const peakStart = peakPoint ? Date.parse(peakPoint.time) : null;
 
-  let leadLabel = isOpen ? "Leading option" : "Top option";
-  let leadValue: ReactNode = "—";
-  let leadNote = "No votes yet";
+  let bandHeadline: ReactNode = isOpen ? "No votes yet. Share the link to get started." : "This poll closed with no votes.";
+  let bandDetail = isOpen ? "Results appear here the moment someone votes." : "";
+  const optionName = (i: number) => <span className="text-qp-accent-ink">{poll.options[i]?.text}</span>;
   if (ranked && irv && runoffWinner !== null) {
     const finalRound = irv.rounds[irv.rounds.length - 1];
-    const finalTotal = finalRound.tallies.reduce((s, t) => s + t.votes, 0);
-    const winnerVotes = finalRound.tallies.find((t) => t.optionIndex === runoffWinner)?.votes ?? 0;
-    leadLabel = isOpen ? "Runoff leader" : "Runoff winner";
-    leadValue = `${finalTotal > 0 ? Math.round((winnerVotes / finalTotal) * 100) : 0}%`;
-    leadNote = `${poll.options[runoffWinner]?.text} · final round`;
-  } else if (leaders.length === 1) {
-    leadValue = `${pctOf(maxCount)}%`;
-    leadNote = poll.options[leaders[0]]?.text ?? "";
+    const [first, second] = finalRound.tallies;
+    const runoffRounds = irv.rounds.length - 1;
+    bandHeadline = (
+      <>
+        {optionName(runoffWinner)} {isOpen ? "leads" : "wins"}
+        {runoffRounds > 0 ? ` after ${runoffRounds} runoff ${plural(runoffRounds, "round", "rounds")}` : ""}
+        {second ? `, ${first.votes} to ${second.votes}.` : "."}
+      </>
+    );
+    bandDetail = `${isOpen ? "If the poll closed now" : "Decided by instant runoff"} · ${totalVotes} ${plural(totalVotes, "ballot", "ballots")}`;
   } else if (leaders.length > 1) {
-    leadValue = `${pctOf(maxCount)}%`;
-    leadNote = `Tied: ${leaders.map((i) => poll.options[i]?.text).join(", ")}`;
+    bandHeadline = `${leaders.length} options are tied${isOpen ? " for the lead" : ""} at ${maxCount} ${plural(maxCount, "vote", "votes")} each.`;
+    bandDetail = `${leaders.map((i) => poll.options[i]?.text).join(", ")} · ${totalVotes} ${plural(totalVotes, "vote", "votes")} in`;
+  } else if (leaders.length === 1) {
+    const runnerUp = Math.max(0, ...counts.filter((_, i) => i !== leaders[0]));
+    const margin = maxCount - runnerUp;
+    bandHeadline = (
+      <>
+        {optionName(leaders[0])} {isOpen ? "is ahead" : "won"} by {margin} {plural(margin, "vote", "votes")}.
+      </>
+    );
+    bandDetail = `${pctOf(maxCount)}% vs ${pctOf(runnerUp)}% for the runner-up · ${totalVotes} ${plural(totalVotes, poll.pollType === "multi" ? "voter" : "vote", poll.pollType === "multi" ? "voters" : "votes")}${isOpen ? " in" : ""}`;
   }
 
   const resultsNote =
@@ -581,57 +645,74 @@ export default function PollAnalytics() {
 
   return (
     <motion.div variants={staggerContainer} initial="hidden" animate="visible" className="pt-3 font-brand text-qp-ink md:pt-6 lg:pt-8">
-      <motion.header variants={fadeUp} className="flex flex-wrap items-end justify-between gap-x-10 gap-y-6">
-        <div className="flex min-w-0 flex-[1_1_480px] flex-col gap-[18px]">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-brand-mono text-[13px] uppercase tracking-[.04em] text-qp-muted">
-            {isOpen ? (
-              <span className="flex items-center gap-2 text-qp-accent-ink">
-                <span className="h-[7px] w-[7px] rounded-full bg-current motion-safe:animate-qp-pulse" />
-                Live
-              </span>
-            ) : (
-              <span className="flex items-center gap-2">
-                <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="5" y="11" width="14" height="10" rx="2" />
-                  <path d="M8 11V7a4 4 0 0 1 8 0v4" />
-                </svg>
-                Closed
-              </span>
-            )}
-            <MetaItem>{POLL_TYPE_LABEL[poll.pollType]}</MetaItem>
-            <MetaItem>
-              {optionCount} {plural(optionCount, "option", "options")}
-            </MetaItem>
-            {poll.isPublic && <MetaItem>Public</MetaItem>}
-          </div>
-          <h1 className="text-[clamp(30px,4vw,48px)] font-medium leading-[1.08] tracking-[-0.035em] [overflow-wrap:anywhere] [text-wrap:balance]">
+      <motion.header variants={fadeUp} className="flex flex-col gap-3">
+        <nav aria-label="Breadcrumb" className="text-sm text-qp-muted">
+          <Link to="/dashboard" className={`rounded font-semibold hover:text-qp-ink ${focusRing}`}>
+            Dashboard
+          </Link>
+          <span aria-hidden="true" className="mx-2">
+            /
+          </span>
+          <span aria-current="page">Results</span>
+        </nav>
+        <div className="flex flex-wrap items-start justify-between gap-x-10 gap-y-4">
+          <h1 className="min-w-0 flex-[1_1_480px] text-[clamp(30px,4vw,46px)] font-medium leading-[1.08] tracking-[-0.035em] [overflow-wrap:break-word] [text-wrap:balance]">
             {poll.question}
           </h1>
+          <div className="flex flex-wrap gap-2">
+            <CopyLinkButton url={shareUrl} onError={() => showToast("Couldn't copy the link. Copy it from the Share box instead.")} />
+            <Link
+              to={`/poll/${poll._id}`}
+              className={`flex h-11 items-center rounded-[10px] border border-qp-fieldline px-4 text-[15px] font-semibold transition-colors hover:border-qp-ink hover:bg-qp-track ${focusRing}`}
+            >
+              Voting page
+            </Link>
+          </div>
         </div>
-        <p className="flex items-baseline gap-2.5">
-          <RollingNumber value={totalVotes} className="text-[clamp(40px,4.5vw,56px)] font-medium leading-none tracking-[-0.04em]" />
-          <span className="text-base text-qp-muted">{plural(totalVotes, "vote", "votes")}</span>
-        </p>
+        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[15px] text-qp-muted">
+          {isOpen ? (
+            <span className="flex items-center gap-2 font-semibold text-qp-accent-ink">
+              <span className="h-[7px] w-[7px] rounded-full bg-current motion-safe:animate-qp-pulse" />
+              Live
+            </span>
+          ) : (
+            <span className="flex items-center gap-2 font-semibold">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <rect x="5" y="11" width="14" height="10" rx="2" />
+                <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+              </svg>
+              Closed
+            </span>
+          )}
+          <MetaItem>
+            <span className="flex items-baseline gap-1.5">
+              <RollingNumber value={totalVotes} className="font-semibold text-qp-ink" />
+              {plural(totalVotes, "vote", "votes")}
+            </span>
+          </MetaItem>
+          <MetaItem>{POLL_TYPE_LABEL[poll.pollType]}</MetaItem>
+          <MetaItem>
+            {optionCount} {plural(optionCount, "option", "options")}
+          </MetaItem>
+          {poll.isPublic && <MetaItem>Public</MetaItem>}
+        </div>
       </motion.header>
 
-      <motion.dl variants={fadeUp} className="mt-10 grid grid-cols-1 border-y border-qp-line sm:grid-cols-3">
+      <LeadBand headline={bandHeadline} detail={bandDetail} />
+
+      <motion.dl variants={fadeUp} className="mt-8 grid grid-cols-1 border-y border-qp-line sm:grid-cols-2">
         <Stat
-          label="Unique voters"
+          label="Devices"
           value={<RollingNumber value={analytics.uniqueVoters} />}
-          note="Counted by browser fingerprint"
+          note="Counted by browser fingerprint, so votes from one shared computer count as one device"
           className="sm:pr-6"
         />
         <Stat
-          label="Peak activity"
+          label="Busiest 15 minutes"
           value={peakStart !== null ? formatTime(peakStart) : "—"}
-          note={
-            peakStart === null
-              ? "No votes yet"
-              : `Busiest 15-min window${isSameDay(peakStart, Date.now()) ? "" : ` · ${formatDay(peakStart)}`}`
-          }
-          className="border-t border-qp-line sm:border-l sm:border-t-0 sm:px-6"
+          note={peakStart === null ? "No votes yet" : isSameDay(peakStart, Date.now()) ? "Today" : formatDay(peakStart)}
+          className="border-t border-qp-line sm:border-l sm:border-t-0 sm:pl-6"
         />
-        <Stat label={leadLabel} value={leadValue} note={leadNote} className="border-t border-qp-line sm:border-l sm:border-t-0 sm:pl-6" />
       </motion.dl>
 
       {/* Two columns on wide screens. Narrower, the wrapper drops out (display:
