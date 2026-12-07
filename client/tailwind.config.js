@@ -77,6 +77,7 @@ export default {
           '75%':  { opacity: '1' },
           '100%': { opacity: '0' },
         },
+        'qp-wipe':  { from: { clipPath: 'inset(0 100% 0 0)' }, to: { clipPath: 'inset(0 0 0 0)' } },
         'qp-shake': {
           '0%, 100%': { transform: 'none' },
           '25%': { transform: 'translateX(-4px)' },
@@ -90,6 +91,7 @@ export default {
         'qp-pulse': 'qp-pulse 2.4s ease-in-out infinite',
         'qp-plus':  'qp-plus 1.6s ease forwards',
         'qp-shake': 'qp-shake .4s ease',
+        'qp-wipe':  'qp-wipe 1.1s cubic-bezier(.23,1,.32,1) .2s both',
       },
       borderRadius: {
         DEFAULT: '0.25rem',

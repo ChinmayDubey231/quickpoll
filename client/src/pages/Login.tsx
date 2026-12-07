@@ -21,7 +21,7 @@ import ThemeButton from "../components/ThemeButton";
 import RollingNumber from "../components/motion/RollingNumber";
 
 // Serves both /login and /register (see App.tsx): the card holds both forms
-// and slides between them, while a decorative live poll fills the page behind it.
+// and slides between them, beside a headline and a sample poll that keeps receiving votes.
 
 // Seeded by the server's demo data (server/src/demo/content.ts)
 const DEMO_ACCOUNT = { email: "alice@example.com", password: "password123" };
@@ -30,15 +30,19 @@ const DEMO_ACCOUNT = { email: "alice@example.com", password: "password123" };
 const MIN_PASSWORD = 6;
 const EMAIL_RE = /^\S+@\S+\.\S+$/;
 
-// Tailwind's `lg` — below it the page is just the card, and the poll preview
-// isn't mounted at all, so phones don't run its timers.
-const DESKTOP_QUERY = "(min-width: 1024px)";
+// The sample poll beside the form is fake and keeps receiving votes; nothing here talks to the API.
+const SAMPLE_QUESTION = "Biggest bottleneck in your dev workflow?";
+const SAMPLE_OPTIONS = ["Slow CI/CD pipelines", "Flaky end-to-end tests", "PR review turnaround", "Local environment setup"];
+const SAMPLE_START = [18, 14, 9, 6];
+const SAMPLE_WEIGHTS = [1.3, 1.05, 0.7, 0.45];
 
-// The preview is a fake poll that keeps receiving votes; nothing here talks to the API.
-const POLL_QUESTION = "Where should the 2027 offsite be?";
-const POLL_OPTIONS = ["Lisbon", "Kyoto", "Mexico City"];
-const START_VOTES = [512, 431, 341];
-const VOTE_WEIGHTS = [1.05, 1, 0.92];
+// Segment fill and the label colour that reads on it, per option
+const SEGMENTS = [
+  { fill: "var(--qp-accent)", ink: "var(--qp-accent-fg)" },
+  { fill: "var(--qp-ink)", ink: "var(--qp-bg)" },
+  { fill: "color-mix(in oklch, var(--qp-ink) 62%, var(--qp-bg))", ink: "var(--qp-bg)" },
+  { fill: "var(--qp-bar)", ink: "var(--qp-ink)" },
+];
 
 const focusRing =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-qp-accent focus-visible:ring-offset-2 focus-visible:ring-offset-qp-card";
@@ -49,36 +53,13 @@ const pickWeighted = (weights: number[]) => {
   return index === -1 ? weights.length - 1 : index;
 };
 
-function useMediaQuery(query: string) {
-  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+/* ------------------------------- sample poll ------------------------------- */
 
-  useEffect(() => {
-    const mql = window.matchMedia(query);
-    const onChange = () => setMatches(mql.matches);
-    onChange();
-    mql.addEventListener("change", onChange);
-    return () => mql.removeEventListener("change", onChange);
-  }, [query]);
-
-  return matches;
-}
-
-/* ------------------------------ live poll preview ------------------------------ */
-
-// Returns two grid items — the headline row and the full-bleed bars — which
-// the page grid places around the sign-in card.
-function PollPreview() {
+function SamplePoll({ className = "" }: { className?: string }) {
   const live = !useReducedMotion();
-  const [votes, setVotes] = useState(START_VOTES);
+  const [votes, setVotes] = useState(SAMPLE_START);
   const [lastVote, setLastVote] = useState<{ option: number; id: number } | null>(null);
-  const [grown, setGrown] = useState(false);
-
-  // Let the page settle before the bars sweep out
-  useEffect(() => {
-    if (!live) return;
-    const timer = window.setTimeout(() => setGrown(true), 500);
-    return () => window.clearTimeout(timer);
-  }, [live]);
+  const [focus, setFocus] = useState<number | null>(null);
 
   // A vote every few seconds, skipped while the tab is hidden
   useEffect(() => {
@@ -86,88 +67,85 @@ function PollPreview() {
     let timer: number;
     const tick = () => {
       if (!document.hidden) {
-        const option = pickWeighted(VOTE_WEIGHTS);
+        const option = pickWeighted(SAMPLE_WEIGHTS);
         setVotes((v) => v.map((n, i) => (i === option ? n + 1 : n)));
         setLastVote((prev) => ({ option, id: (prev?.id ?? 0) + 1 }));
       }
-      timer = window.setTimeout(tick, 2200 + Math.random() * 2400);
+      timer = window.setTimeout(tick, 2600 + Math.random() * 2600);
     };
-    timer = window.setTimeout(tick, 1800);
+    timer = window.setTimeout(tick, 2200);
     return () => window.clearTimeout(timer);
   }, [live]);
 
   const total = votes.reduce((sum, n) => sum + n, 0);
-  const max = Math.max(...votes);
-  const lead = votes.indexOf(max);
-  const barsOut = grown || !live;
+  const pcts = votes.map((n) => Math.round((n / total) * 100));
+  const dimmed = (i: number) => focus !== null && focus !== i;
 
   return (
-    <>
-      {/* Left column only, so the card can rise beside it; the right padding
-          lines the vote total up with the percentages below */}
-      <section
-        aria-hidden="true"
-        style={{ animationDelay: "100ms" }}
-        className="col-start-1 row-start-1 flex items-end justify-between gap-8 pb-8 pl-12 pr-[72px] pt-2 motion-safe:animate-qp-in"
-      >
-        <div className="flex min-w-0 flex-col gap-4">
-          <div className="flex items-center gap-2.5 font-brand-mono text-[13px] tracking-[.04em] text-qp-muted">
-            <span className="h-[7px] w-[7px] rounded-full bg-qp-accent motion-safe:animate-qp-pulse" />
-            LIVE POLL
-          </div>
-          <h2 className="text-[40px] font-medium leading-[1.05] tracking-[-0.035em] xl:text-[52px] xl:leading-none">
-            {POLL_QUESTION}
-          </h2>
-        </div>
-        <div className="flex shrink-0 items-baseline gap-2.5">
-          <RollingNumber
-            value={total}
-            className="text-[40px] font-medium leading-none tracking-[-0.035em] xl:text-[52px]"
-          />
-          <span className="text-lg text-qp-muted">votes</span>
-        </div>
-      </section>
+    <figure className={`flex max-w-[680px] flex-col gap-4 border-t-2 border-qp-ink pt-5 ${className}`}>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <p className="text-lg font-bold tracking-[-0.02em] sm:text-[21px]">{SAMPLE_QUESTION}</p>
+        <p className="flex items-center gap-2 text-sm text-qp-muted">
+          <span aria-hidden="true" className="h-2 w-2 rounded-full bg-qp-accent motion-safe:animate-qp-pulse" />
+          <span>
+            <RollingNumber value={total} className="font-semibold text-qp-ink" /> votes
+          </span>
+        </p>
+      </div>
 
-      <div aria-hidden="true" className="col-span-full row-start-2 flex flex-col gap-2.5 pb-7">
-        {POLL_OPTIONS.map((name, i) => {
-          const pct = Math.round((votes[i] / total) * 100);
-          const ratio = votes[i] / max;
-          const leading = i === lead;
-          return (
-            // Rows stop short of the card column so the percentages stay clear of it
-            <div key={name} className="relative min-h-[88px] w-[calc(100%_-_var(--qp-card-w)_-_96px)] flex-1">
-              <div className="absolute inset-0 rounded-r-2xl bg-qp-panel" />
-              <div
-                className="absolute inset-y-0 left-0 flex min-w-max max-w-[calc(100%_-_150px)] items-center overflow-hidden whitespace-nowrap rounded-r-2xl pl-12 pr-7"
-                style={{
-                  width: barsOut ? `calc(${(ratio * 100).toFixed(2)}% - ${Math.round(ratio * 150)}px)` : "0%",
-                  background: leading ? "var(--qp-accent)" : "var(--qp-bar)",
-                  color: leading ? "var(--qp-accent-fg)" : "var(--qp-ink)",
-                  transition: live
-                    ? "width 1.4s cubic-bezier(.2,.8,.2,1), background-color .6s, color .6s"
-                    : "none",
-                }}
-              >
-                <span className="text-[clamp(40px,4.6vw,72px)] font-medium leading-none tracking-[-0.045em]">
-                  {name}
-                </span>
-              </div>
-              <div className="absolute inset-y-0 right-6 flex flex-col items-end justify-center gap-1.5 whitespace-nowrap">
-                <span className="text-[40px] font-medium leading-none tracking-[-0.03em] tabular-nums">{pct}%</span>
-                <span className="flex gap-2 font-brand-mono text-[13px] tabular-nums text-qp-muted">
+      <div aria-hidden="true" className="flex h-14 gap-[3px] overflow-hidden rounded-[14px] sm:h-[68px] motion-safe:animate-qp-wipe">
+        {votes.map((n, i) => (
+          <span
+            key={SAMPLE_OPTIONS[i]}
+            className="flex min-w-0 items-center overflow-hidden px-3.5 [transition:flex-grow_.9s_cubic-bezier(.23,1,.32,1),opacity_.22s] motion-reduce:transition-none"
+            style={{ flexGrow: n, flexBasis: 0, background: SEGMENTS[i].fill, opacity: dimmed(i) ? 0.28 : 1 }}
+          >
+            {pcts[i] >= 19 && (
+              <span className="text-base font-bold tabular-nums sm:text-[17px]" style={{ color: SEGMENTS[i].ink }}>
+                {pcts[i]}%
+              </span>
+            )}
+          </span>
+        ))}
+      </div>
+
+      <div role="group" aria-label="Sample results by option" className="grid grid-cols-2 gap-x-3 gap-y-1">
+        {SAMPLE_OPTIONS.map((label, i) => (
+          <button
+            key={label}
+            type="button"
+            aria-pressed={focus === i}
+            onClick={() => setFocus((f) => (f === i ? null : i))}
+            className={`flex items-start gap-3 rounded-xl px-3 py-2.5 text-left [transition:background-color_.15s,opacity_.2s,transform_.16s_cubic-bezier(.23,1,.32,1)] active:scale-[.98] [@media(hover:hover)]:hover:bg-qp-track ${
+              focus === i ? "bg-qp-track" : ""
+            } ${dimmed(i) ? "opacity-55" : ""} ${focusRing} focus-visible:ring-offset-qp-bg`}
+          >
+            <span aria-hidden="true" className="mt-2 h-3.5 w-3.5 shrink-0 rounded" style={{ background: SEGMENTS[i].fill }} />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="flex items-baseline gap-2">
+                <span className="text-2xl font-semibold tabular-nums tracking-[-0.02em]">{pcts[i]}%</span>
+                <span className="flex gap-1.5 text-[13px] tabular-nums text-qp-muted">
                   {lastVote?.option === i && (
-                    <span key={lastVote.id} className="animate-qp-plus">
+                    <span key={lastVote.id} aria-hidden="true" className="text-qp-accent-ink animate-qp-plus">
                       +1
                     </span>
                   )}
-                  <span>{votes[i]} votes</span>
+                  {votes[i]} votes
                 </span>
-              </div>
-            </div>
-          );
-        })}
+              </span>
+              <span className="text-[15px] text-qp-muted">{label}</span>
+            </span>
+          </button>
+        ))}
       </div>
-    </>
+
+      <figcaption className="flex flex-wrap justify-between gap-x-4 gap-y-2 text-sm text-qp-muted">
+        <span>Sample poll · single choice</span>
+        <Link to="/discover" className={`rounded text-[15px] font-semibold text-qp-accent-ink hover:underline ${focusRing} focus-visible:ring-offset-qp-bg`}>
+          Vote on a public poll, no account needed →
+        </Link>
+      </figcaption>
+    </figure>
   );
 }
 
@@ -399,10 +377,36 @@ function SignInForm({ active }: { active: boolean }) {
 
   return (
     <form noValidate onSubmit={handleSubmit} aria-busy={busy} inert={!active} className={panelClass(active, "left")}>
-      <h1 className="text-[28px] font-semibold leading-[1.1] tracking-[-0.02em]">Sign in</h1>
-      <p className="mt-2 text-[15px] text-qp-muted">Welcome back to QuickPoll.</p>
+      <h2 className="text-[30px] font-extrabold leading-[1.05] tracking-[-0.035em] sm:text-[34px]">Welcome back</h2>
+      <p className="mt-2 text-base leading-snug text-qp-muted">Sign in to see your polls and their results.</p>
 
-      <div className={`mt-8 flex flex-col gap-[18px] short:mt-6 short:gap-3.5 ${shaking ? "motion-safe:animate-qp-shake" : ""}`}>
+      <button
+        type="button"
+        onClick={handleDemo}
+        disabled={busy}
+        className={`group mt-6 flex h-[60px] items-center gap-3 rounded-[14px] bg-qp-ink pl-2.5 pr-4 text-left text-qp-bg [transition:transform_.16s_cubic-bezier(.23,1,.32,1),opacity_.2s] enabled:active:scale-[.98] disabled:cursor-default disabled:opacity-80 short:mt-5 ${focusRing}`}
+      >
+        <span aria-hidden="true" className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] bg-qp-accent text-sm font-extrabold text-qp-accent-fg">
+          AJ
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="text-base font-bold">Try the demo account</span>
+          <span className="truncate text-[13px] opacity-70">
+            {status === "typing" ? "Filling in the demo details" : "Signs you in as Alice Johnson"}
+          </span>
+        </span>
+        <svg width="18" height="18" viewBox="0 0 16 16" fill="none" stroke="var(--qp-accent)" strokeWidth="2" strokeLinecap="round" aria-hidden="true" className="shrink-0 [transition:transform_.2s_cubic-bezier(.23,1,.32,1)] [@media(hover:hover)]:group-enabled:group-hover:translate-x-[3px]">
+          <path d="M3 8h10M9 4l4 4-4 4" />
+        </svg>
+      </button>
+
+      <div aria-hidden="true" className="mt-5 flex items-center gap-3.5 text-[13px] text-qp-muted short:mt-4">
+        <span className="h-px flex-1 bg-qp-line" />
+        or with your email
+        <span className="h-px flex-1 bg-qp-line" />
+      </div>
+
+      <div className={`mt-5 flex flex-col gap-4 short:mt-4 short:gap-3 ${shaking ? "motion-safe:animate-qp-shake" : ""}`}>
         <Field
           id="signin-email"
           label="Email"
@@ -437,24 +441,6 @@ function SignInForm({ active }: { active: boolean }) {
         {status === "loading" ? (slow ? "Waking up the server" : "Signing in") : "Sign in"}
       </SubmitButton>
       <SlowNotice slow={slow} />
-
-      <div className="mt-5 flex items-center gap-3 short:hidden">
-        <span className="h-px flex-1 bg-qp-line" />
-        <span className="text-[13px] text-qp-muted">or</span>
-        <span className="h-px flex-1 bg-qp-line" />
-      </div>
-
-      <button
-        type="button"
-        onClick={handleDemo}
-        disabled={busy}
-        className={`mt-5 flex h-12 items-center justify-center gap-2.5 rounded-[10px] border border-qp-fieldline short:mt-3 short:h-11 text-base font-semibold text-qp-ink [transition:background-color_.2s,border-color_.2s,transform_.12s] enabled:hover:border-qp-ink enabled:hover:bg-qp-track enabled:active:scale-[.985] disabled:cursor-default ${focusRing}`}
-      >
-        Try the demo account
-      </button>
-      <p className="mt-2.5 text-center text-[13px] text-qp-muted short:mt-2">
-        Signs you in as <span className="font-brand-mono text-qp-ink">{DEMO_ACCOUNT.email}</span>
-      </p>
 
       <SwitchLink to="/register" prompt="New to QuickPoll?">
         Create an account
@@ -522,8 +508,8 @@ function SignUpForm({ active }: { active: boolean }) {
 
   return (
     <form noValidate onSubmit={handleSubmit} aria-busy={loading} inert={!active} className={panelClass(active, "right")}>
-      <h1 className="text-[28px] font-semibold leading-[1.1] tracking-[-0.02em]">Create your account</h1>
-      <p className="mt-2 text-[15px] text-qp-muted">Make a poll, share the link, watch it fill up.</p>
+      <h2 className="text-[30px] font-extrabold leading-[1.05] tracking-[-0.035em] sm:text-[34px]">Create your account</h2>
+      <p className="mt-2 text-base leading-snug text-qp-muted">Make a poll, share the link, watch it fill up.</p>
 
       <div className={`mt-7 flex flex-col gap-4 short:mt-5 short:gap-3 ${shaking ? "motion-safe:animate-qp-shake" : ""}`}>
         <Field
@@ -599,7 +585,6 @@ function SignUpForm({ active }: { active: boolean }) {
 export default function Login() {
   const { pathname } = useLocation();
   const signingUp = pathname === "/register";
-  const isDesktop = useMediaQuery(DESKTOP_QUERY);
 
   // The API host sleeps when idle (Render free tier); ping it on page load so
   // it's awake by the time the visitor submits.
@@ -610,32 +595,64 @@ export default function Login() {
   return (
     // dvh rather than vh: on phones 100vh is taller than the visible area, which alone made the page scroll
     <div className="qp-ui flex min-h-dvh flex-col bg-qp-bg font-brand text-qp-ink">
-      <header className="flex items-center justify-between px-5 py-5 sm:px-8 lg:px-12 lg:py-7 short:py-3 motion-safe:animate-qp-in">
+      <header className="flex items-center justify-between gap-4 px-5 py-4 sm:px-8 lg:px-14 lg:py-6 short:py-3 motion-safe:animate-qp-in">
         <div className="flex items-center gap-2.5">
-          <Logo size={28} />
-          <span className="text-xl font-semibold tracking-[-0.02em]">QuickPoll</span>
+          <Logo size={32} />
+          <span className="text-xl font-extrabold tracking-[-0.01em]">QuickPoll</span>
         </div>
-        <ThemeButton />
+        <nav aria-label="Site" className="flex items-center gap-1.5">
+          <Link
+            to="/discover"
+            className={`inline-flex h-10 items-center rounded-full px-3.5 text-[15px] font-semibold hover:bg-qp-track ${focusRing} focus-visible:ring-offset-qp-bg`}
+          >
+            <span className="sm:hidden">Public polls</span>
+            <span className="hidden sm:inline">Browse public polls</span>
+          </Link>
+          <ThemeButton />
+        </nav>
       </header>
 
-      {/* On lg+ the poll fills the left column and the card spans both of its rows
-          beside it, so the page is only as tall as header + card and fits a laptop
-          screen without scrolling */}
-      <div className="grid flex-1 lg:grid-cols-[minmax(0,1fr)_auto] lg:grid-rows-[auto_1fr]">
-        {isDesktop && <PollPreview />}
+      {/* One column on phones (headline, form, sample poll); from lg the form
+          sits in its own column beside the headline and the sample poll */}
+      <main className="grid flex-1 content-center items-center gap-x-20 gap-y-9 px-5 pb-10 pt-2 sm:px-8 lg:grid-cols-[minmax(0,1fr)_minmax(380px,440px)] lg:gap-y-9 lg:px-14 short:gap-y-6 short:pb-6">
+        <h1
+          style={{ animationDelay: "80ms" }}
+          className="text-[clamp(44px,6vw,86px)] font-extrabold leading-[0.95] tracking-[-0.05em] [text-wrap:balance] lg:col-start-1 lg:row-start-1 lg:self-end short:text-[clamp(44px,5.2vw,72px)] motion-safe:animate-qp-in"
+        >
+          Ask a question.
+          <br />
+          Watch the answers{" "}
+          <span className="-mx-1 px-1 [background:linear-gradient(transparent_60%,color-mix(in_oklch,var(--qp-accent)_38%,var(--qp-bg))_60%,color-mix(in_oklch,var(--qp-accent)_38%,var(--qp-bg))_92%,transparent_92%)]">
+            arrive.
+          </span>
+        </h1>
 
-        <main className="relative z-10 flex justify-center self-start px-5 pb-6 pt-2 sm:self-center sm:pt-6 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:px-0 lg:pb-7 lg:pr-12 lg:pt-2">
-          <div
-            style={{ animationDelay: "200ms" }}
-            className="w-full max-w-[400px] rounded-[18px] border border-qp-line bg-qp-card px-6 py-7 shadow-[var(--qp-shadow)] sm:px-9 sm:py-8 lg:w-[var(--qp-card-w)] lg:max-w-none short:py-5 motion-safe:animate-qp-in"
-          >
-            <div className="grid">
-              <SignInForm active={!signingUp} />
-              <SignUpForm active={signingUp} />
-            </div>
+        <section
+          aria-label={signingUp ? "Create your account" : "Sign in"}
+          style={{ animationDelay: "180ms" }}
+          className="w-full max-w-[440px] justify-self-center rounded-[24px] border border-qp-line bg-qp-card px-6 py-7 shadow-[var(--qp-shadow)] sm:p-9 lg:col-start-2 lg:row-span-2 lg:row-start-1 lg:justify-self-stretch short:py-6 motion-safe:animate-qp-in"
+        >
+          <div className="grid">
+            <SignInForm active={!signingUp} />
+            <SignUpForm active={signingUp} />
           </div>
-        </main>
-      </div>
+        </section>
+
+        <SamplePoll className="w-full lg:col-start-1 lg:row-start-2 lg:self-start" />
+      </main>
+
+      <footer className="mx-5 flex flex-wrap justify-between gap-x-6 gap-y-2 border-t border-qp-line pb-6 pt-4 text-sm text-qp-muted sm:mx-8 lg:mx-14">
+        <span className="hidden sm:inline">Single, pick-any &amp; ranked ballots · Share by link or QR · Results update live</span>
+        <span>
+          Built with React, Socket.io, Redis &amp; MongoDB ·{" "}
+          <a
+            href="https://github.com/ChinmayDubey231/quickpoll"
+            className={`rounded font-semibold text-qp-accent-ink hover:underline ${focusRing} focus-visible:ring-offset-qp-bg`}
+          >
+            Source on GitHub
+          </a>
+        </span>
+      </footer>
     </div>
   );
 }
