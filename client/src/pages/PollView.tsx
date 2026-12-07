@@ -23,14 +23,14 @@ const fpPromise = FingerprintJS.load();
 
 const POLL_TYPE_LABEL: Record<PollType, string> = {
   single: "Single choice",
-  multi: "Multi-select",
+  multi: "Pick any",
   ranked: "Ranked choice",
 };
 
 const LEGEND: Record<PollType, string> = {
   single: "Pick one",
   multi: "Pick as many as you like",
-  ranked: "Drag to rank, most preferred first",
+  ranked: "Rank the options",
 };
 
 // Said under Submit while nothing is picked, and more firmly after a press
@@ -552,7 +552,7 @@ export default function PollView() {
               <MetaItem>
                 <span className="flex items-baseline gap-1.5">
                   <RollingNumber value={totalVotes} className="font-semibold text-qp-ink" />
-                  {plural(totalVotes, "vote", "votes")}
+                  {poll.pollType === "ranked" ? plural(totalVotes, "ballot", "ballots") : plural(totalVotes, "vote", "votes")}
                 </span>
               </MetaItem>
               <MetaItem>{POLL_TYPE_LABEL[poll.pollType]}</MetaItem>
@@ -583,7 +583,7 @@ export default function PollView() {
                     className="mt-9 flex flex-col"
                   >
                     <fieldset className="m-0 min-w-0 border-0 p-0">
-                      <legend className="mb-4 p-0 text-[15px] text-qp-muted">{LEGEND[poll.pollType]}</legend>
+                      <legend className={poll.pollType === "ranked" ? "sr-only" : "mb-4 p-0 text-[15px] text-qp-muted"}>{LEGEND[poll.pollType]}</legend>
 
                       {poll.pollType === "ranked" ? (
                         <RankedChoiceVoter options={poll.options} order={rankedOrder} onChange={setRankedOrder} />
@@ -658,7 +658,7 @@ export default function PollView() {
                         className={`flex h-[52px] min-w-[180px] items-center justify-center gap-2.5 rounded-[10px] bg-qp-accent px-6 text-base font-semibold text-qp-accent-fg [transition:filter_.2s,transform_.12s] enabled:hover:brightness-110 enabled:active:scale-[.97] disabled:cursor-wait ${focusRing}`}
                       >
                         {submitting && <Spinner />}
-                        {submitting ? "Submitting" : "Submit vote"}
+                        {submitting ? "Submitting" : poll.pollType === "ranked" ? "Submit my ranking" : "Submit vote"}
                       </button>
                       <button
                         type="button"
