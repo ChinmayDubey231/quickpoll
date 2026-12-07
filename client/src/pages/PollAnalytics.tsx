@@ -15,7 +15,7 @@ import type { AnalyticsDTO, IrvResultDTO, OptionCountDTO, PollDTO, PollType } fr
 
 const POLL_TYPE_LABEL: Record<PollType, string> = {
   single: "Single choice",
-  multi: "Multi-select",
+  multi: "Pick any",
   ranked: "Ranked choice",
 };
 
@@ -744,10 +744,11 @@ export default function PollAnalytics() {
             <section aria-labelledby="runoff-heading" className="order-3 flex min-w-0 flex-col gap-[18px]">
               <SectionHeading
                 id="runoff-heading"
-                title="Instant-runoff rounds"
-                aside={isOpen ? "What would happen if the poll closed now" : "How the winner was decided"}
+                title={isOpen ? "How the runoff stands" : "How the winner was decided"}
+                aside={isOpen ? "If the poll closed now" : undefined}
               />
-              <RunoffResult result={irv} options={poll.options} winnerLabel={isOpen ? "Leading" : "Winner"} />
+              {/* The lead band at the top already states the winner */}
+              <RunoffResult result={irv} options={poll.options} live={isOpen} showSummary={false} />
             </section>
           )}
 
