@@ -25,18 +25,18 @@ const OPTION_MAX = 100;
 const REDIRECT_MS = 2200;
 
 const POLL_TYPES: Array<{ value: PollType; label: string; description: string; short: string }> = [
-  { value: "single", label: "Single choice", description: "Voters pick one option", short: "Pick one" },
-  { value: "multi", label: "Multiple choice", description: "Voters can pick several", short: "Pick any" },
-  { value: "ranked", label: "Ranked choice", description: "Voters rank every option", short: "Rank all" },
+  { value: "single", label: "Single choice", description: "Voters pick one option.", short: "Pick one" },
+  { value: "multi", label: "Pick any", description: "Voters tick every option that applies.", short: "Pick all that apply" },
+  { value: "ranked", label: "Ranked choice", description: "Voters order the options; the winner is found by instant runoff.", short: "Drag to rank every option" },
 ];
 
 type ExpiryKey = "never" | "1h" | "24h" | "7d" | "custom";
-const EXPIRY: Array<{ key: ExpiryKey; label: string; ms?: number }> = [
-  { key: "never", label: "Never" },
-  { key: "1h", label: "1 hour", ms: 3_600_000 },
-  { key: "24h", label: "24 hours", ms: 86_400_000 },
-  { key: "7d", label: "7 days", ms: 604_800_000 },
-  { key: "custom", label: "Custom" },
+const EXPIRY: Array<{ key: ExpiryKey; label: string; ms?: number; after?: string }> = [
+  { key: "never", label: "When I close it" },
+  { key: "1h", label: "In 1 hour", ms: 3_600_000, after: "1 hour" },
+  { key: "24h", label: "In 24 hours", ms: 86_400_000, after: "24 hours" },
+  { key: "7d", label: "In 7 days", ms: 604_800_000, after: "7 days" },
+  { key: "custom", label: "Pick a date…" },
 ];
 
 const blankOption = () => ({ id: crypto.randomUUID(), text: "" });
@@ -66,7 +66,7 @@ const errorMessage = (err: unknown, fallback: string): string => {
 
 const focusRing =
   "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-qp-accent focus-visible:ring-offset-2 focus-visible:ring-offset-qp-bg";
-const labelText = "font-brand-mono text-xs uppercase tracking-[.06em] text-qp-muted";
+const labelText = "text-base font-semibold text-qp-ink";
 const easeOut = [0.2, 0.8, 0.2, 1] as const;
 const slide: Transition = { type: "spring", stiffness: 420, damping: 34 };
 const collapse: Transition = { duration: 0.22, ease: easeOut };
@@ -96,29 +96,26 @@ function Preview({ question, options, pollType }: { question: string; options: A
   const trimmedQuestion = question.trim();
 
   return (
-    <div aria-hidden="true" className="flex flex-col gap-[18px] rounded-2xl border border-qp-line bg-qp-panel p-5 sm:p-6">
-      <div className="flex items-center justify-between">
-        <span className={`flex items-center gap-2 ${labelText}`}>
-          <span className="h-[7px] w-[7px] rounded-full bg-qp-accent motion-safe:animate-qp-pulse" />
-          Preview
-        </span>
+    <div aria-hidden="true" className="flex flex-col gap-3">
+      <p className="text-sm font-semibold text-qp-muted">What voters will see</p>
+      <div className="flex flex-col gap-4 rounded-2xl border border-qp-line bg-qp-panel p-5 sm:p-[26px]">
+      <div className="flex flex-col gap-2">
+        <p className={`break-words text-2xl font-semibold leading-tight tracking-[-0.02em] [text-wrap:balance] ${trimmedQuestion ? "text-qp-ink" : "text-qp-muted"}`}>
+          {trimmedQuestion || "Your question appears here"}
+        </p>
         <AnimatePresence mode="wait" initial={false}>
-          <motion.span
+          <motion.p
             key={pollType}
             initial={{ opacity: 0, y: 4 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -4 }}
             transition={{ duration: 0.15 }}
-            className={labelText}
+            className="text-sm text-qp-muted"
           >
             {type.short}
-          </motion.span>
+          </motion.p>
         </AnimatePresence>
       </div>
-
-      <p className={`break-words text-xl font-medium leading-tight tracking-[-0.02em] ${trimmedQuestion ? "text-qp-ink" : "text-qp-muted"}`}>
-        {trimmedQuestion || "Your question appears here"}
-      </p>
 
       <ul className="flex flex-col gap-2">
         <AnimatePresence initial={false}>
@@ -132,16 +129,16 @@ function Preview({ question, options, pollType }: { question: string; options: A
               transition={collapse}
               className="overflow-hidden"
             >
-              <span className="flex min-h-11 items-center gap-3 rounded-[10px] border border-qp-line bg-qp-bg px-3.5 py-2">
+              <span className="flex min-h-12 items-center gap-3 rounded-[10px] border border-qp-line bg-qp-card px-3.5 py-2">
                 {/* Circle for pick-one, square for pick-any, numbered for ranked */}
                 <span
-                  className={`grid h-[18px] w-[18px] flex-none place-items-center border-[1.5px] border-qp-muted font-brand-mono text-[10px] font-bold text-qp-muted [transition:border-radius_.3s] ${
+                  className={`grid h-5 w-5 flex-none place-items-center border-[1.5px] border-qp-muted text-xs font-semibold tabular-nums text-qp-muted [transition:border-radius_.3s] ${
                     pollType === "single" ? "rounded-full" : "rounded-[5px]"
                   }`}
                 >
                   {pollType === "ranked" && i + 1}
                 </span>
-                <span className={`break-words text-[15px] ${opt.text.trim() ? "text-qp-ink" : "text-qp-muted"}`}>
+                <span className={`break-words text-[15px] font-semibold ${opt.text.trim() ? "text-qp-ink" : "font-normal text-qp-muted"}`}>
                   {opt.text.trim() || `Option ${i + 1}`}
                 </span>
               </span>
@@ -149,6 +146,10 @@ function Preview({ question, options, pollType }: { question: string; options: A
           ))}
         </AnimatePresence>
       </ul>
+      <span className="inline-flex h-11 items-center self-start rounded-[10px] bg-qp-accent px-5 text-[15px] font-semibold text-qp-accent-fg">
+        Submit vote
+      </span>
+      </div>
     </div>
   );
 }
@@ -227,18 +228,32 @@ export default function CreatePoll() {
 
   const questionError = tried && noQuestion;
   const optionsError = hasDuplicate || (tried && tooFew);
-  const optionsHint = hasDuplicate
-    ? "Two options are the same."
-    : tried && tooFew
+  const optionsHint =
+    tried && tooFew
       ? `Add at least ${MIN_OPTIONS} options.`
       : options.length < MAX_OPTIONS
         ? "Press Enter to add the next option."
         : `That's the maximum of ${MAX_OPTIONS} options.`;
-  const expiryHint = badExpiry
-    ? "Pick a date and time in the future."
-    : closeAt
-      ? `Voting ends ${formatClose(closeAt)}.`
-      : "Stays open until you close it.";
+  const preset = EXPIRY.find((e) => e.key === expiry);
+  const closeText =
+    expiry === "never"
+      ? "stays open until you close it"
+      : preset?.after
+        ? `closes ${preset.after} after you create it`
+        : closeAt && !badExpiry
+          ? `closes ${formatClose(closeAt)}`
+          : "closes at the date you pick";
+  // What the action bar says: the first thing still missing, or that it's ready
+  const ready = !noQuestion && !tooFew && !hasDuplicate && !badExpiry;
+  const statusText = noQuestion
+    ? "Add a question to continue."
+    : tooFew
+      ? `Fill in at least ${MIN_OPTIONS} options (${filledCount} of ${MIN_OPTIONS} so far).`
+      : hasDuplicate
+        ? "Two options are the same."
+        : badExpiry
+          ? "Pick a closing time in the future."
+          : "Ready. The link is copied when you create it.";
 
   /* -------------------------------- handlers -------------------------------- */
 
@@ -343,25 +358,25 @@ export default function CreatePoll() {
       animate="visible"
       className="-mb-8 pt-3 font-brand text-qp-ink md:pt-6 lg:-mb-16 lg:pt-8"
     >
-      <motion.div variants={fadeUp} className="flex flex-col gap-2">
-        <h1 className="text-[36px] font-medium leading-none tracking-[-0.035em] sm:text-[44px]">Create a poll</h1>
-        <p className="text-base text-qp-muted">Share with anyone. No account needed to vote.</p>
+      <motion.div variants={fadeUp} className="flex flex-col gap-2.5">
+        <h1 className="text-[36px] font-semibold leading-none tracking-[-0.03em] sm:text-[44px]">Create a poll</h1>
+        <p className="text-base text-qp-muted">Anyone with the link can vote. No account needed.</p>
       </motion.div>
 
-      <form noValidate onSubmit={handleSubmit} className="mt-8 sm:mt-10">
+      <form noValidate onSubmit={handleSubmit} className="mt-7">
         <fieldset
           disabled={busy}
-          className="grid min-w-0 gap-8 xl:grid-cols-[minmax(0,1fr)_minmax(300px,360px)] xl:gap-12"
+          className="grid min-w-0 gap-10 xl:grid-cols-[minmax(0,1fr)_minmax(320px,400px)]"
         >
           {/* ----------------------------- main column ----------------------------- */}
-          <motion.div variants={fadeUp} className="min-w-0 border-t border-qp-line">
-            <section className="flex flex-col gap-3 border-b border-qp-line py-7">
+          <motion.div variants={fadeUp} className="flex min-w-0 flex-col gap-8">
+            <section className="flex flex-col gap-2.5">
               <div className="flex items-baseline justify-between">
                 <label htmlFor="np-question" className={labelText}>
                   Question
                 </label>
-                <span className={`font-brand-mono text-xs tabular-nums ${question.length > QUESTION_MAX - 30 ? "text-qp-error" : "text-qp-muted"}`}>
-                  {question.length}/{QUESTION_MAX}
+                <span className={`text-[13px] tabular-nums ${question.length > QUESTION_MAX - 30 ? "text-qp-error" : "text-qp-muted"}`}>
+                  {question.length} / {QUESTION_MAX}
                 </span>
               </div>
               <textarea
@@ -381,7 +396,7 @@ export default function CreatePoll() {
                 placeholder="What would you like to ask?"
                 aria-invalid={questionError || undefined}
                 aria-describedby={questionError ? "np-question-error" : undefined}
-                className={`w-full resize-none overflow-hidden border-0 border-b-2 bg-transparent px-0 pb-3 pt-1 text-2xl font-medium leading-tight tracking-[-0.02em] text-qp-ink outline-none placeholder:text-qp-muted placeholder:opacity-70 focus:border-qp-accent sm:text-[30px] ${
+                className={`w-full resize-none overflow-hidden rounded-xl border bg-qp-field px-4 py-3.5 text-xl font-medium leading-snug tracking-[-0.01em] text-qp-ink outline-none [transition:border-color_.2s,box-shadow_.2s] placeholder:text-qp-muted placeholder:opacity-70 focus:border-qp-accent focus:shadow-[0_0_0_3px_var(--qp-ring)] sm:text-[22px] ${
                   questionError ? "border-qp-error" : "border-qp-fieldline"
                 } ${shaking && questionError ? "motion-safe:animate-qp-shake" : ""}`}
               />
@@ -401,9 +416,9 @@ export default function CreatePoll() {
               </AnimatePresence>
             </section>
 
-            <section className="flex flex-col gap-3.5 border-b border-qp-line py-7">
+            <section className="flex flex-col gap-3">
               <span id="np-type" className={labelText}>
-                Poll type
+                How do people vote?
               </span>
               <div role="radiogroup" aria-labelledby="np-type" className="grid gap-2.5 sm:grid-cols-3">
                 {POLL_TYPES.map((t) => {
@@ -411,7 +426,7 @@ export default function CreatePoll() {
                   return (
                     <label
                       key={t.value}
-                      className={`relative flex cursor-pointer flex-col gap-1 rounded-xl border p-3.5 transition-colors sm:gap-1.5 sm:p-4 has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-qp-accent has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-qp-bg ${
+                      className={`relative flex cursor-pointer flex-col gap-1.5 rounded-xl border p-4 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-qp-accent has-[:focus-visible]:ring-offset-2 has-[:focus-visible]:ring-offset-qp-bg ${
                         selected ? "border-transparent" : "border-qp-line hover:border-qp-muted"
                       }`}
                     >
@@ -431,30 +446,18 @@ export default function CreatePoll() {
                           className="absolute inset-0 rounded-xl border border-qp-accent bg-[color:color-mix(in_srgb,var(--qp-accent)_8%,transparent)] shadow-[0_0_0_1px_var(--qp-accent)]"
                         />
                       )}
-                      <span className="relative flex items-center justify-between gap-2">
-                        <span className="text-base font-semibold">{t.label}</span>
-                        <span
-                          className={`h-[18px] w-[18px] flex-none rounded-full [transition:border-width_.2s,border-color_.2s] ${
-                            selected ? "border-[5px] border-qp-accent" : "border-[1.5px] border-qp-muted"
-                          }`}
-                        />
-                      </span>
-                      <span className="relative text-sm text-qp-muted">{t.description}</span>
+                      <span className="relative text-base font-bold">{t.label}</span>
+                      <span className="relative text-sm leading-snug text-qp-muted">{t.description}</span>
                     </label>
                   );
                 })}
               </div>
             </section>
 
-            <section className="flex flex-col gap-3.5 pb-10 pt-7">
-              <div className="flex items-baseline justify-between">
-                <span id="np-options" className={labelText}>
-                  Options
-                </span>
-                <span className="font-brand-mono text-xs tabular-nums text-qp-muted">
-                  {options.length}/{MAX_OPTIONS}
-                </span>
-              </div>
+            <section className="flex flex-col gap-3">
+              <span id="np-options" className={labelText}>
+                Options <span className="font-normal text-qp-muted">· {MIN_OPTIONS} to {MAX_OPTIONS}</span>
+              </span>
 
               <div
                 role="group"
@@ -477,7 +480,7 @@ export default function CreatePoll() {
                       >
                         {/* py-1 leaves room for the focus rings inside the clipped row */}
                         <div className="flex items-center gap-3 py-1">
-                          <span className="grid h-7 w-7 flex-none place-items-center rounded-lg border border-qp-line font-brand-mono text-xs text-qp-muted">
+                          <span aria-hidden="true" className="w-5 flex-none text-right text-sm tabular-nums text-qp-muted">
                             {i + 1}
                           </span>
                           <input
@@ -494,7 +497,7 @@ export default function CreatePoll() {
                             placeholder={`Option ${i + 1}`}
                             aria-label={`Option ${i + 1}`}
                             aria-invalid={invalid || undefined}
-                            aria-describedby="np-options-hint"
+                            aria-describedby={duplicateAt[i] ? `np-dup-${opt.id}` : "np-options-hint"}
                             className={`h-12 min-w-0 flex-1 rounded-[10px] border bg-qp-field px-3.5 text-base text-qp-ink outline-none [transition:border-color_.2s,box-shadow_.2s] placeholder:text-qp-muted placeholder:opacity-70 focus:border-qp-accent focus:shadow-[0_0_0_3px_var(--qp-ring)] ${
                               invalid ? "border-qp-error" : "border-qp-fieldline"
                             }`}
@@ -522,6 +525,11 @@ export default function CreatePoll() {
                             </svg>
                           </button>
                         </div>
+                        {duplicateAt[i] && (
+                          <p id={`np-dup-${opt.id}`} role="alert" className="pb-1 pl-8 text-sm text-qp-error">
+                            Same as another option. Each option needs to be different.
+                          </p>
+                        )}
                       </motion.div>
                     );
                   })}
@@ -535,13 +543,13 @@ export default function CreatePoll() {
                     animate={{ opacity: 1, height: "auto" }}
                     exit={{ opacity: 0, height: 0 }}
                     transition={collapse}
-                    className="overflow-hidden pl-10"
+                    className="overflow-hidden pl-8"
                   >
                     <div className="py-1">
                       <button
                         type="button"
                         onClick={addOption}
-                        className={`group/add flex h-10 items-center gap-2 rounded-[10px] border border-dashed border-qp-fieldline px-3.5 text-[15px] font-medium transition-colors hover:border-qp-ink hover:bg-qp-track ${focusRing}`}
+                        className={`group/add flex h-10 items-center gap-2 rounded-[10px] border border-dashed border-qp-fieldline px-3.5 text-[15px] font-semibold transition-colors hover:border-qp-ink hover:bg-qp-track ${focusRing}`}
                       >
                         <PlusIcon className="transition-transform duration-300 motion-safe:group-hover/add:rotate-90" />
                         Add option
@@ -551,124 +559,122 @@ export default function CreatePoll() {
                 )}
               </AnimatePresence>
 
-              <div className="pl-10">
-                <Hint id="np-options-hint" error={optionsError}>
+              <div className="pl-8">
+                <Hint id="np-options-hint" error={tried && tooFew}>
                   {optionsHint}
                 </Hint>
               </div>
             </section>
+
+            <section className="flex flex-col gap-4 pb-6">
+              <span className={labelText}>Who can vote, and until when</span>
+
+              <div className="flex items-start justify-between gap-4">
+                <div className="flex flex-col gap-1">
+                  <span id="np-public" className="text-[15px] font-semibold">
+                    List on Discover
+                  </span>
+                  <span id="np-public-hint" className="text-sm leading-snug text-qp-muted">
+                    {isPublic ? "Anyone can find it on the Discover page." : "Only people with the link can find it."}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={isPublic}
+                  aria-labelledby="np-public"
+                  aria-describedby="np-public-hint"
+                  onClick={() => setIsPublic((v) => !v)}
+                  className={`mt-0.5 flex h-7 w-12 flex-none rounded-full p-[3px] transition-colors ${isPublic ? "bg-qp-accent" : "bg-qp-fieldline"} ${focusRing}`}
+                >
+                  <span
+                    className={`h-[22px] w-[22px] rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,.3)] [transition:transform_.25s_cubic-bezier(.3,1.3,.5,1)] ${
+                      isPublic ? "translate-x-5" : ""
+                    }`}
+                  />
+                </button>
+              </div>
+
+              <div className="flex flex-col gap-2.5">
+                <span id="np-expiry" className="text-[15px] font-semibold">
+                  Closes
+                </span>
+                <div
+                  role="radiogroup"
+                  aria-labelledby="np-expiry"
+                  className={`flex flex-wrap gap-2 ${shaking && badExpiry ? "motion-safe:animate-qp-shake" : ""}`}
+                >
+                  {EXPIRY.map((e) => {
+                    const selected = expiry === e.key;
+                    return (
+                      <label key={e.key} className="relative cursor-pointer">
+                        <input
+                          type="radio"
+                          name="closes"
+                          value={e.key}
+                          checked={selected}
+                          onChange={() => chooseExpiry(e.key)}
+                          aria-describedby="np-summary"
+                          className="peer sr-only"
+                        />
+                        {selected && (
+                          <motion.span layoutId="expiry-highlight" transition={slide} className="absolute inset-0 rounded-full bg-qp-ink" />
+                        )}
+                        <span
+                          className={`relative flex h-10 items-center whitespace-nowrap rounded-full border px-3.5 text-sm font-semibold transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-qp-accent peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-qp-bg ${
+                            selected ? "border-transparent text-qp-bg" : "border-qp-fieldline hover:border-qp-muted"
+                          }`}
+                        >
+                          {e.label}
+                        </span>
+                      </label>
+                    );
+                  })}
+                </div>
+                <AnimatePresence initial={false}>
+                  {expiry === "custom" && (
+                    <motion.div
+                      initial={{ opacity: 0, height: 0 }}
+                      animate={{ opacity: 1, height: "auto" }}
+                      exit={{ opacity: 0, height: 0 }}
+                      transition={collapse}
+                      className="overflow-hidden"
+                    >
+                      <div className="flex flex-col gap-1.5 p-1">
+                        <input
+                          ref={customRef}
+                          type="datetime-local"
+                          aria-label="Custom close date and time"
+                          aria-describedby="np-expiry-error"
+                          aria-invalid={(tried && badExpiry) || undefined}
+                          value={customAt}
+                          min={toLocalInput(new Date(Date.now() + 5 * 60_000))}
+                          onChange={(e) => setCustomAt(e.target.value)}
+                          className={`h-11 w-full max-w-[320px] rounded-[10px] border bg-qp-field px-3 text-[15px] text-qp-ink outline-none [color-scheme:light] [transition:border-color_.2s,box-shadow_.2s] focus:border-qp-accent focus:shadow-[0_0_0_3px_var(--qp-ring)] dark:[color-scheme:dark] ${
+                            tried && badExpiry ? "border-qp-error" : "border-qp-fieldline"
+                          }`}
+                        />
+                        {tried && badExpiry && (
+                          <Hint id="np-expiry-error" error>
+                            Pick a date and time in the future.
+                          </Hint>
+                        )}
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </div>
+
+              <p id="np-summary" className="border-t border-qp-line pt-3.5 text-[15px] text-qp-muted">
+                {isPublic ? "Public on Discover" : "Link only"} · {typeInfo.label.toLowerCase()} · {closeText}.
+              </p>
+            </section>
           </motion.div>
 
-          {/* ------------------------------- sidebar ------------------------------- */}
-          {/* Beside the form (and pinned) on wide screens; below it otherwise, with
-              the settings first so they aren't buried under the preview on phones */}
-          <motion.aside
-            variants={fadeUp}
-            className="grid min-w-0 content-start gap-4 self-start sm:grid-cols-2 xl:sticky xl:top-[100px] xl:grid-cols-1 short:static"
-          >
-            <div className="xl:order-2">
-              <div className="flex flex-col rounded-2xl border border-qp-line px-5 py-2 sm:px-6">
-                <div className="flex items-start justify-between gap-4 border-b border-qp-line py-4">
-                  <div className="flex flex-col gap-1">
-                    <span id="np-public" className="text-[15px] font-semibold">
-                      List on Discover
-                    </span>
-                    <span id="np-public-hint" className="text-sm leading-snug text-qp-muted">
-                      {isPublic ? "Anyone can find and vote on it from Discover." : "Only people with the link can vote."}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={isPublic}
-                    aria-labelledby="np-public"
-                    aria-describedby="np-public-hint"
-                    onClick={() => setIsPublic((v) => !v)}
-                    className={`mt-0.5 flex h-[26px] w-11 flex-none rounded-full p-[3px] transition-colors ${isPublic ? "bg-qp-accent" : "bg-qp-fieldline"} ${focusRing}`}
-                  >
-                    <span
-                      className={`h-5 w-5 rounded-full bg-white shadow-[0_1px_3px_rgba(0,0,0,.3)] [transition:transform_.25s_cubic-bezier(.3,1.3,.5,1)] ${
-                        isPublic ? "translate-x-[18px]" : ""
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                <div className="flex flex-col gap-3 pb-[18px] pt-4">
-                  <div className="flex flex-col gap-1">
-                    <span id="np-expiry" className="text-[15px] font-semibold">
-                      Closes
-                    </span>
-                    <Hint id="np-expiry-hint" error={tried && badExpiry}>
-                      {expiryHint}
-                    </Hint>
-                  </div>
-                  <div
-                    role="radiogroup"
-                    aria-labelledby="np-expiry"
-                    className={`flex flex-wrap gap-1.5 ${shaking && badExpiry ? "motion-safe:animate-qp-shake" : ""}`}
-                  >
-                    {EXPIRY.map((e) => {
-                      const selected = expiry === e.key;
-                      return (
-                        <label key={e.key} className="relative cursor-pointer">
-                          <input
-                            type="radio"
-                            name="closes"
-                            value={e.key}
-                            checked={selected}
-                            onChange={() => chooseExpiry(e.key)}
-                            aria-describedby="np-expiry-hint"
-                            className="peer sr-only"
-                          />
-                          {selected && (
-                            <motion.span layoutId="expiry-highlight" transition={slide} className="absolute inset-0 rounded-full bg-qp-ink" />
-                          )}
-                          <span
-                            className={`relative flex h-[34px] items-center whitespace-nowrap rounded-full border px-3 text-sm font-medium transition-colors peer-focus-visible:ring-2 peer-focus-visible:ring-qp-accent peer-focus-visible:ring-offset-2 peer-focus-visible:ring-offset-qp-bg ${
-                              selected ? "border-transparent text-qp-bg" : "border-qp-line hover:border-qp-muted"
-                            }`}
-                          >
-                            {e.label}
-                          </span>
-                        </label>
-                      );
-                    })}
-                  </div>
-                  <AnimatePresence initial={false}>
-                    {expiry === "custom" && (
-                      <motion.div
-                        initial={{ opacity: 0, height: 0 }}
-                        animate={{ opacity: 1, height: "auto" }}
-                        exit={{ opacity: 0, height: 0 }}
-                        transition={collapse}
-                        className="overflow-hidden"
-                      >
-                        <div className="p-1">
-                          <input
-                            ref={customRef}
-                            type="datetime-local"
-                            aria-label="Custom close date and time"
-                            aria-describedby="np-expiry-hint"
-                            aria-invalid={(tried && badExpiry) || undefined}
-                            value={customAt}
-                            min={toLocalInput(new Date(Date.now() + 5 * 60_000))}
-                            onChange={(e) => setCustomAt(e.target.value)}
-                            className={`h-11 w-full rounded-[10px] border bg-qp-field px-3 text-[15px] text-qp-ink outline-none [color-scheme:light] [transition:border-color_.2s,box-shadow_.2s] focus:border-qp-accent focus:shadow-[0_0_0_3px_var(--qp-ring)] dark:[color-scheme:dark] ${
-                              tried && badExpiry ? "border-qp-error" : "border-qp-fieldline"
-                            }`}
-                          />
-                        </div>
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-                </div>
-              </div>
-            </div>
-
-            <div className="xl:order-1">
-              <Preview question={question} options={options} pollType={pollType} />
-            </div>
+          {/* ------------------------------- preview ------------------------------- */}
+          {/* Pinned beside the form on wide screens; after it on smaller ones */}
+          <motion.aside variants={fadeUp} className="min-w-0 self-start xl:sticky xl:top-[100px] short:static">
+            <Preview question={question} options={options} pollType={pollType} />
           </motion.aside>
         </fieldset>
 
@@ -679,9 +685,14 @@ export default function CreatePoll() {
             entrance: fading in late, it let the form show through its spot and
             then slid up over it, which read as a flicker. */}
         <div className="sticky bottom-16 z-20 mt-8 flex items-center gap-3 border-t border-qp-line bg-qp-bg py-4 lg:bottom-0 lg:pb-6">
-          <span className="mr-auto hidden text-sm text-qp-muted sm:block">
-            {filledCount} of {options.length} options filled · {typeInfo.label.toLowerCase()}
-          </span>
+          <p aria-live="polite" className={`mr-auto hidden items-center gap-2 text-[15px] sm:flex ${ready ? "text-qp-ink" : "text-qp-muted"}`}>
+            {ready && (
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="var(--qp-accent)" strokeWidth="2.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M20 6 9 17l-5-5" />
+              </svg>
+            )}
+            {statusText}
+          </p>
           <Link
             to="/dashboard"
             className={`flex h-12 flex-1 items-center justify-center whitespace-nowrap rounded-[10px] border border-qp-fieldline px-5 text-[15px] font-semibold transition-colors hover:border-qp-ink hover:bg-qp-track sm:flex-none ${focusRing}`}
@@ -691,7 +702,7 @@ export default function CreatePoll() {
           <button
             type="submit"
             disabled={busy}
-            className={`flex h-12 flex-[2] items-center justify-center gap-2.5 whitespace-nowrap rounded-[10px] bg-qp-accent px-[22px] text-[15px] font-semibold text-qp-accent-fg [transition:filter_.2s,transform_.12s] enabled:hover:brightness-110 enabled:active:scale-[.985] disabled:cursor-default sm:min-w-[168px] sm:flex-none ${focusRing}`}
+            className={`flex h-12 flex-[2] items-center justify-center gap-2.5 whitespace-nowrap rounded-[10px] bg-qp-accent px-[22px] text-[15px] font-semibold text-qp-accent-fg [transition:filter_.2s,transform_.12s] enabled:hover:brightness-110 enabled:active:scale-[.985] disabled:cursor-default sm:min-w-[200px] sm:flex-none ${focusRing}`}
           >
             <AnimatePresence mode="popLayout" initial={false}>
               {status === "loading" && (
@@ -723,7 +734,17 @@ export default function CreatePoll() {
                 </motion.svg>
               )}
             </AnimatePresence>
-            <span>{status === "loading" ? "Creating" : status === "done" ? "Created" : "Create poll"}</span>
+            <span>
+              {status === "loading" ? (
+                "Creating"
+              ) : status === "done" ? (
+                "Created"
+              ) : (
+                <>
+                  Create poll<span className="hidden sm:inline"> &amp; copy link</span>
+                </>
+              )}
+            </span>
           </button>
         </div>
       </form>
